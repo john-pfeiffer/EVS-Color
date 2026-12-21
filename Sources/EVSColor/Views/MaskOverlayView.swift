@@ -8,12 +8,17 @@ struct MaskOverlayView: View {
     @ObservedObject var viewer: ViewerController
 
     var body: some View {
-        Canvas { context, _ in
-            guard viewer.layout.hasImage, !model.showOriginal, let mask = model.selectedMask, mask.shape != .none else { return }
-            let aspect = viewer.imageAspect
+        // Everything the drawing needs is read here, on the main actor; the drawing
+        // closure itself then works on plain values.
+        let layout = viewer.layout
+        let aspect = viewer.imageAspect
+        let visibleMask = layout.hasImage && !model.showOriginal ? model.selectedMask : nil
+        return Canvas { context, _ in
+            guard let mask = visibleMask, mask.shape != .none else { return }
+            let rect = layout.imageRect
 
             func point(_ p: MaskPoint) -> CGPoint {
-                viewer.viewPoint(p)
+                CGPoint(x: rect.minX + CGFloat(p.x) * rect.width, y: rect.minY + CGFloat(p.y) * rect.height)
             }
             func stroke(_ path: Path, dashed: Bool = false) {
                 let style = StrokeStyle(lineWidth: 1.5, dash: dashed ? [5, 4] : [])
@@ -35,7 +40,7 @@ struct MaskOverlayView: View {
 
             // Lines can run far outside the picture; keep them inside it.
             var clipped = context
-            clipped.clip(to: Path(viewer.layout.imageRect))
+            clipped.clip(to: Path(rect))
 
             switch mask.shape {
             case .radial:
