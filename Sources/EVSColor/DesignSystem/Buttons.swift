@@ -81,6 +81,12 @@ private struct EVSButtonBody: View {
             .padding(.horizontal, style.size.padding)
             .frame(minWidth: style.minWidth, maxWidth: style.fullWidth ? .infinity : nil)
             .frame(height: style.size.height)
+            .background {
+                // The white button carries the same grain as the panels.
+                if style.kind == .primary && isEnabled {
+                    GrainLayer(tone: .onLight).clipShape(shape)
+                }
+            }
             .background(shape.fill(fill(hovered: hovered, pressed: pressed || (responds && style.isOpen))))
             .overlay {
                 if focused {

@@ -37,7 +37,7 @@ struct MediaStrip: View {
             .padding(.bottom, Theme.Space.x2)
         }
         .frame(height: 100)
-        .background(Theme.Palette.background)
+        .panelBackground()
         .hairline(.top)
     }
 }

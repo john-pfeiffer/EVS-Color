@@ -23,7 +23,7 @@ struct GalleryView: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
-        .background(Theme.Palette.background)
+        .panelBackground()
         .overlay(PopupLayer(center: PopupCenter.shared))
         .background(WindowChrome(barHeight: Theme.Size.bar, leadingInset: $barInset))
         .ignoresSafeArea()
@@ -130,18 +130,18 @@ private struct GalleryBasics: View {
             GallerySection(title: "Surfaces and text") {
                 HStack(alignment: .top, spacing: Theme.Space.x3) {
                     Swatch(name: "Canvas", hex: "0B0B0B", color: Theme.Palette.canvas)
-                    Swatch(name: "Background", hex: "161616", color: Theme.Palette.background)
-                    Swatch(name: "Raised", hex: "1F1F1F", color: Theme.Palette.raised)
-                    Swatch(name: "Surface", hex: "292929", color: Theme.Palette.surface)
-                    Swatch(name: "Surface 2", hex: "383838", color: Theme.Palette.surfaceRaised)
-                    Swatch(name: "Surface 3", hex: "484848", color: Theme.Palette.surfaceBright)
-                    Swatch(name: "Text", hex: "DEDEDE", color: Theme.Palette.textPrimary)
-                    Swatch(name: "Text 2", hex: "C4C4C4", color: Theme.Palette.textSecondary)
-                    Swatch(name: "Text 3", hex: "ABABAB", color: Theme.Palette.textTertiary)
+                    Swatch(name: "Background", hex: "101010", color: Theme.Palette.background)
+                    Swatch(name: "Raised", hex: "1C1C1C", color: Theme.Palette.raised)
+                    Swatch(name: "Surface", hex: "2E2E2E", color: Theme.Palette.surface)
+                    Swatch(name: "Surface 2", hex: "3E3E3E", color: Theme.Palette.surfaceRaised)
+                    Swatch(name: "Surface 3", hex: "505050", color: Theme.Palette.surfaceBright)
+                    Swatch(name: "Text", hex: "F2F2F2", color: Theme.Palette.textPrimary)
+                    Swatch(name: "Text 2", hex: "D2D2D2", color: Theme.Palette.textSecondary)
+                    Swatch(name: "Text 3", hex: "B6B6B6", color: Theme.Palette.textTertiary)
                 }
                 HStack(alignment: .top, spacing: Theme.Space.x3) {
-                    Swatch(name: "Quiet", hex: "8C8C8C", color: Theme.Palette.textQuiet)
-                    Swatch(name: "Disabled", hex: "5D5D5D", color: Theme.Palette.textDisabled)
+                    Swatch(name: "Quiet", hex: "9A9A9A", color: Theme.Palette.textQuiet)
+                    Swatch(name: "Disabled", hex: "626262", color: Theme.Palette.textDisabled)
                     Swatch(name: "Negative", hex: "DE5B5D", color: Theme.Palette.negative)
                 }
             }

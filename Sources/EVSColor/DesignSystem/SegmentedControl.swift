@@ -43,6 +43,12 @@ struct EVSSegmentedControl<Value: Hashable>: View {
                     // two corners stay concentric.
                     RoundedRectangle(cornerRadius: Theme.Radius.control - inset, style: .continuous)
                         .fill(pillFill)
+                        .overlay {
+                            if style == .prominent && isEnabled {
+                                GrainLayer(tone: .onLight)
+                                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.control - inset, style: .continuous))
+                            }
+                        }
                         .frame(width: width)
                         .offset(x: CGFloat(index) * width)
                         .animation(animated && !reduceMotion ? Theme.Motion.quick : nil, value: index)

@@ -8,34 +8,36 @@ enum Theme {
     enum Palette {
         /// Around the picture: darker than the panels, and neutral.
         static let canvas = Color(hex: 0x0B0B0B)
-        /// Panels: top bar, inspector, transport, media strip, dialogs.
-        static let background = Color(hex: 0x161616)
-        /// Menus and toasts, which float above the panels.
-        static let raised = Color(hex: 0x1F1F1F)
+        /// Panels: top bar, inspector, transport, media strip, dialogs. Panels carry
+        /// grain (`panelBackground`), which lifts them about four levels, so on screen
+        /// they read as #141414.
+        static let background = Color(hex: 0x101010)
+        /// Menus and toasts, which float above the panels. Also under grain.
+        static let raised = Color(hex: 0x1C1C1C)
         /// Controls resting on a panel.
-        static let surface = Color(hex: 0x292929)
-        static let surfaceRaised = Color(hex: 0x383838)
-        static let surfaceBright = Color(hex: 0x484848)
-        static let surfacePressed = Color(hex: 0x5D5D5D)
+        static let surface = Color(hex: 0x2E2E2E)
+        static let surfaceRaised = Color(hex: 0x3E3E3E)
+        static let surfaceBright = Color(hex: 0x505050)
+        static let surfacePressed = Color(hex: 0x666666)
 
-        static let textPrimary = Color(hex: 0xDEDEDE)
-        static let textSecondary = Color(hex: 0xC4C4C4)
-        static let textTertiary = Color(hex: 0xABABAB)
-        static let textQuiet = Color(hex: 0x8C8C8C)
-        static let textDisabled = Color(hex: 0x5D5D5D)
+        static let textPrimary = Color(hex: 0xF2F2F2)
+        static let textSecondary = Color(hex: 0xD2D2D2)
+        static let textTertiary = Color(hex: 0xB6B6B6)
+        static let textQuiet = Color(hex: 0x9A9A9A)
+        static let textDisabled = Color(hex: 0x626262)
 
         /// Structure: dividers between panels and sections.
-        static let hairline = Color(hex: 0x292929)
+        static let hairline = Color(hex: 0x303030)
         /// The edge of a raised surface on a dark background.
-        static let ring = Color.white.opacity(0.08)
-        static let ringStrong = Color.white.opacity(0.13)
+        static let ring = Color.white.opacity(0.10)
+        static let ringStrong = Color.white.opacity(0.16)
         static let hover = Color.white.opacity(0.10)
-        static let pressed = Color.white.opacity(0.15)
+        static let pressed = Color.white.opacity(0.16)
 
         /// What marks something as active: the primary button, slider fills, selection.
-        static let active = Color(hex: 0xDEDEDE)
-        static let activeHover = Color(hex: 0xC4C4C4)
-        static let activePressed = Color(hex: 0xABABAB)
+        static let active = Color(hex: 0xF5F5F5)
+        static let activeHover = Color(hex: 0xDADADA)
+        static let activePressed = Color(hex: 0xC0C0C0)
         static let onActive = Color.black
 
         /// Destructive actions and errors only.
@@ -125,6 +127,10 @@ extension View {
     /// so a faint white ring draws the edge and the shadow adds depth.
     func raisedSurface(radius: CGFloat = Theme.Radius.surface, fill: Color = Theme.Palette.raised) -> some View {
         background(
+            GrainLayer()
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        )
+        .background(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(fill)
                 .shadow(color: Color.black.opacity(0.5), radius: 18, x: 0, y: 10)

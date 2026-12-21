@@ -65,7 +65,7 @@ struct TransportBar: View {
         .padding(.leading, Theme.Space.x2)
         .padding(.trailing, Theme.Space.x4)
         .frame(height: Theme.Size.bar)
-        .background(Theme.Palette.background)
+        .panelBackground()
         .hairline(.top)
         .disabled(!player.isLoaded)
     }

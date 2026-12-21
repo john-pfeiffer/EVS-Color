@@ -31,7 +31,7 @@ struct ContentView: View {
         .onChange(of: model.isModalOpen, initial: true) { _, open in
             model.viewer.isBehindModal = open
         }
-        .background(Theme.Palette.background)
+        .panelBackground()
         .overlay {
             if isDropTarget {
                 RoundedRectangle(cornerRadius: Theme.Radius.surface, style: .continuous)

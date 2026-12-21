@@ -39,7 +39,7 @@ struct InspectorView: View {
             .disabled(model.selectedItem == nil)
         }
         .frame(width: Self.width)
-        .background(Theme.Palette.background)
+        .panelBackground()
     }
 }
 

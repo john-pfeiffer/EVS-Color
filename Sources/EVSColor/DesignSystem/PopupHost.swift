@@ -433,6 +433,7 @@ struct EVSTipLabel: View {
             .fixedSize()
             .padding(.horizontal, Theme.Space.x2)
             .frame(height: Self.height)
+            .background(GrainLayer(tone: .onLight).clipShape(RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)))
             .background(RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous).fill(Theme.Palette.active))
             .shadow(color: Color.black.opacity(0.35), radius: 6, x: 0, y: 3)
     }
