@@ -50,36 +50,114 @@ json.dump(grades, open(os.path.join(support, "grades.json"), "w"))
 PY
 }
 
-# shoot <name> [seconds to wait] [AppleScript to run before the screenshot]
-shoot() {
-  open "$APP"
-  sleep "${2:-7}"
-  if [ -n "${3:-}" ]; then
-    osascript -e "$3" || echo "note: could not send input for $1"
-    sleep 2
-  fi
+# The CI display is small: hide the Dock and fit the window to the screen.
+defaults write com.apple.dock autohide -bool true && killall Dock
+SCREEN="$(osascript -e 'tell application "Finder" to get bounds of window of desktop' | tr -d ' ')"
+SCREEN_W="$(echo "$SCREEN" | cut -d, -f3)"
+SCREEN_H="$(echo "$SCREEN" | cut -d, -f4)"
+echo "screen: ${SCREEN_W:-?} x ${SCREEN_H:-?}"
+FIT="tell application \"System Events\" to tell (first process whose name is \"EVSColor\")
+  set position of window 1 to {0, 26}
+  set size of window 1 to {${SCREEN_W:-1024}, $(( ${SCREEN_H:-768} - 26 ))}
+end tell"
+
+KEY_SPACE='tell application "System Events" to key code 49'
+KEY_EXPORT='tell application "System Events" to keystroke "e" using command down'
+KEY_RETURN='tell application "System Events" to key code 36'
+
+launch() {
+  open "$APP" --args "$@"
+  sleep 6
+  osascript -e "$FIT" || echo "note: could not resize the window"
+  sleep 1
+}
+
+press() {
+  osascript -e "$1" || echo "note: could not send input"
+  sleep "${2:-2}"
+}
+
+capture() {
   screencapture -x "$OUT/$1.png" || echo "note: screencapture failed for $1"
+}
+
+quit_app() {
   pkill -x EVSColor
   sleep 2
 }
 
-seed movie '{}'
-shoot 1-video-as-shot
+# Sections of the inspector can start collapsed, to bring the lower ones into view.
+UPPER_CLOSED=(-section.Input NO -section.Light NO -section.Colour NO "-section.Colour Wheels" NO)
+ONLY_MASKS=("${UPPER_CLOSED[@]}" -section.Look NO -section.Effects NO)
 
-seed movie '{"MOVIE": {"input": {"profile": 1}, "basic": {"contrast": 10, "saturation": 8},
+VIDEO_GRADE='{"MOVIE": {"input": {"profile": 1}, "basic": {"contrast": 10, "saturation": 8},
   "glow": {"amount": 45, "threshold": 70, "radius": 60}, "vignette": {"amount": 30}}}'
-shoot 2-video-flog-graded
-
-seed movie '{"MOVIE": {"input": {"profile": 1}, "look": {"lut": "Warm Cool", "intensity": 100}}}'
-shoot 3-video-playing 7 'tell application "System Events" to key code 49'
-
-seed photo '{"PHOTO": {"basic": {"exposure": -0.3, "temperature": 15},
+PHOTO_GRADE='{"PHOTO": {"basic": {"exposure": -0.3, "temperature": 15},
   "wheels": {"shadows": {"x": -0.2, "y": -0.25}, "highlights": {"x": 0.3, "y": 0.2}},
-  "blurVignette": {"amount": 70},
+  "look": {"lut": "Warm Cool", "intensity": 80}, "blurVignette": {"amount": 70},
   "masks": [{"id": "'"$MASK_ID"'", "name": "Radial 1", "shape": "radial", "centerX": 0.72, "centerY": 0.2,
              "radiusX": 0.25, "radiusY": 0.2, "rotation": 15, "feather": 60, "exposure": -1.0, "saturation": 30},
             {"name": "Gradient 1", "shape": "linear", "centerY": 0.7, "radiusX": 0.25, "rotation": 180, "exposure": 0.6}]},
   "selectedMask": "'"$MASK_ID"'"}'
-shoot 4-photo-masks
+
+seed movie '{}'
+launch
+capture 1-video-as-shot
+quit_app
+
+seed movie "$VIDEO_GRADE"
+launch
+capture 2-video-flog-graded
+quit_app
+
+seed movie '{"MOVIE": {"input": {"profile": 1}, "look": {"lut": "Warm Cool", "intensity": 100}}}'
+launch
+press "$KEY_SPACE"
+capture 3-video-playing
+quit_app
+
+seed photo "$PHOTO_GRADE"
+launch
+capture 4-photo-masks
+quit_app
+
+launch "${UPPER_CLOSED[@]}"
+capture 5-photo-look-and-effects
+quit_app
+
+launch "${ONLY_MASKS[@]}"
+capture 6-photo-mask-settings
+quit_app
+
+# A real export through the interface: Export sheet, save panel, then the written file.
+export_through_ui() {
+  local name="$1" file="$2"
+  rm -f "$HOME/Documents/$file" "$HOME/Desktop/$file"
+  launch
+  press "$KEY_EXPORT"
+  capture "$name-sheet"
+  press "$KEY_RETURN" 3
+  capture "$name-save-panel"
+  press "$KEY_RETURN" 1
+  capture "$name-running"
+  sleep 12
+  capture "$name-done"
+  quit_app
+  local found
+  found="$(find "$HOME" -maxdepth 3 -name "$file" -not -path "*/Library/*" 2>/dev/null | head -n 1)"
+  if [ -n "$found" ]; then
+    echo "::notice title=Export through the interface::$file written, $(stat -f %z "$found") bytes"
+    mdls -name kMDItemCodecs -name kMDItemDurationSeconds -name kMDItemPixelWidth -name kMDItemPixelHeight "$found" || true
+    cp "$found" "$OUT/"
+  else
+    echo "::warning title=Export through the interface::$file was not written"
+  fi
+}
+
+seed movie "$VIDEO_GRADE"
+export_through_ui 7-video-export "sample-flog graded.mov"
+
+seed photo "$PHOTO_GRADE"
+export_through_ui 8-photo-export "sample-photo graded.jpg"
 
 ls -la "$OUT"

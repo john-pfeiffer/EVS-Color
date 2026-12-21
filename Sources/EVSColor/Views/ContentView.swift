@@ -22,7 +22,7 @@ struct ContentView: View {
             InspectorView()
                 .frame(width: 340)
         }
-        .frame(minWidth: 1040, minHeight: 660)
+        .frame(minWidth: 940, minHeight: 600)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 ZoomControls(viewer: model.viewer)
