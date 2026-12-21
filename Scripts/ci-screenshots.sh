@@ -17,6 +17,10 @@ LONG_NAME="A very long file name straight off the camera card 2026-12-21 14.32.0
 LONG_LUT="XT4_FLog_FGamut_to_WDR_BT.709_33grid_V.1.01 (my tweaked copy)"
 mkdir -p "$OUT" "$SUPPORT/LUTs"
 
+# The app's own debug messages about its window buttons, for the count at the end.
+log stream --level debug --style compact --predicate 'subsystem == "com.evs.color"' > "$OUT/window.log" 2>&1 &
+LOG_STREAM=$!
+
 swift build -c release --product evs-sample || exit 1
 swift build -c release --product evs-pointer || exit 1
 BIN="$(swift build -c release --show-bin-path)"
@@ -429,5 +433,9 @@ PY
 launch
 capture 10-empty
 quit_app
+
+sleep 2
+kill "$LOG_STREAM" 2>/dev/null
+echo "::notice title=Window buttons::the window was set up $(grep -c 'window chrome attached' "$OUT/window.log") times; macOS moved its buttons and the app put them back $(grep -c 'window buttons put back' "$OUT/window.log") times"
 
 ls -la "$OUT"

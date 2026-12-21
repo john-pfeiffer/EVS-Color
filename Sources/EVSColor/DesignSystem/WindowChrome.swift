@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+import os
+
+private let chromeLog = Logger(subsystem: "com.evs.color", category: "window")
 
 /// Sets the window up for the app's own top bar: no title bar, content up to the top
 /// edge, and the close/minimise/zoom buttons centred in the bar's height.
@@ -31,6 +34,9 @@ struct WindowChrome: NSViewRepresentable {
         private let leadingInset: Binding<CGFloat>
         private weak var window: NSWindow?
         private var observers: [NSObjectProtocol] = []
+        private var watched: [ObjectIdentifier] = []
+        private var isLayingOut = false
+        private var correctionsThisTurn = 0
 
         init(barHeight: CGFloat, leadingInset: Binding<CGFloat>) {
             self.barHeight = barHeight
@@ -58,41 +64,92 @@ struct WindowChrome: NSViewRepresentable {
             for name in names {
                 let observer = NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated {
-                        self?.layout()
+                        _ = self?.layout()
                     }
                 }
                 observers.append(observer)
             }
+            chromeLog.debug("window chrome attached")
             layout()
             DispatchQueue.main.async { [weak self] in
                 self?.layout()
             }
         }
 
-        private func layout() {
-            guard let window else { return }
+        /// The notifications above do not cover every time AppKit lays the title bar out:
+        /// it can also happen a moment after one of them, which left the buttons at the
+        /// system's height until the next. Watching the frames themselves catches each
+        /// one in the layout pass that made it, before anything is drawn.
+        private func watch(_ view: NSView) {
+            let id = ObjectIdentifier(view)
+            guard !watched.contains(id) else { return }
+            watched.append(id)
+            view.postsFrameChangedNotifications = true
+            let observer = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: nil) { [weak self] _ in
+                guard Thread.isMainThread else { return }
+                MainActor.assumeIsolated {
+                    self?.frameMoved()
+                }
+            }
+            observers.append(observer)
+        }
+
+        private func frameMoved() {
+            guard !isLayingOut else { return }
+            // Should AppKit ever answer a correction with another layout, give way for
+            // the rest of this turn rather than go round in circles.
+            guard correctionsThisTurn < 8 else { return }
+            guard layout() else { return }
+            if correctionsThisTurn == 0 {
+                DispatchQueue.main.async { [weak self] in
+                    self?.correctionsThisTurn = 0
+                }
+            }
+            correctionsThisTurn += 1
+            chromeLog.debug("window buttons put back")
+        }
+
+        /// Returns whether anything had to move.
+        @discardableResult
+        private func layout() -> Bool {
+            guard let window else { return false }
+            isLayingOut = true
+            defer { isLayingOut = false }
             guard !window.styleMask.contains(.fullScreen),
                   let close = window.standardWindowButton(.closeButton),
                   let minimise = window.standardWindowButton(.miniaturizeButton),
                   let zoom = window.standardWindowButton(.zoomButton),
                   let container = close.superview?.superview else {
                 publish(inset: Theme.Space.x4)
-                return
+                return false
             }
+            var moved = false
             // Make the strip that holds the buttons as tall as the top bar, then centre
             // the buttons in it.
             var frame = container.frame
             frame.size.height = barHeight
             frame.origin.y = window.frame.height - barHeight
-            container.frame = frame
+            if container.frame != frame {
+                container.frame = frame
+                moved = true
+            }
             let spacing = minimise.frame.minX - close.frame.minX
             for (index, button) in [close, minimise, zoom].enumerated() {
-                button.setFrameOrigin(NSPoint(
+                let origin = NSPoint(
                     x: WindowChrome.buttonsLeading + CGFloat(index) * spacing,
-                    y: ((barHeight - button.frame.height) / 2).rounded()))
+                    y: ((barHeight - button.frame.height) / 2).rounded())
+                if button.frame.origin != origin {
+                    button.setFrameOrigin(origin)
+                    moved = true
+                }
             }
             let buttonsEnd = WindowChrome.buttonsLeading + 2 * spacing + zoom.frame.width
             publish(inset: (buttonsEnd + Theme.Space.x3).rounded())
+            watch(container)
+            for button in [close, minimise, zoom] {
+                watch(button)
+            }
+            return moved
         }
 
         private func publish(inset: CGFloat) {
