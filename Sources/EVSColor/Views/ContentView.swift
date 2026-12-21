@@ -20,7 +20,7 @@ struct ContentView: View {
             }
             Divider()
             InspectorView()
-                .frame(width: 340)
+                .frame(width: InspectorView.width)
         }
         .frame(minWidth: 940, minHeight: 600)
         .toolbar {
@@ -190,7 +190,15 @@ private struct ExportProgressPanel: View {
                 .font(.headline)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            ProgressView(value: min(max(job.progress, 0), 1))
+            // Drawn directly rather than with ProgressView, whose animation trails a fast export.
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.12))
+                    Capsule().fill(Color.accentColor)
+                        .frame(width: max(geometry.size.height, geometry.size.width * min(max(job.progress, 0), 1)))
+                }
+            }
+            .frame(height: 6)
             HStack {
                 Text("\(Int((job.progress * 100).rounded()))%")
                     .font(.caption.monospacedDigit())

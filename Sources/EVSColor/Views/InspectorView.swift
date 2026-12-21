@@ -5,6 +5,12 @@ import SwiftUI
 struct InspectorView: View {
     @EnvironmentObject private var model: AppModel
 
+    static let width: CGFloat = 348
+    /// Room kept free on the right for a scroll bar. With "always show scroll bars" the bar
+    /// takes this space itself; the fixed content width keeps controls out from under it
+    /// in either case.
+    private static let scrollBarGutter: CGFloat = 16
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
@@ -17,7 +23,11 @@ struct InspectorView: View {
                 EffectsSection()
                 MasksSection()
             }
-            .padding(10)
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .padding(.vertical, 10)
+            .frame(width: Self.width - Self.scrollBarGutter, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .disabled(model.selectedItem == nil)
         .opacity(model.selectedItem == nil ? 0.5 : 1)
