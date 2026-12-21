@@ -44,6 +44,7 @@ struct DialogHeader: View {
             Text(title)
                 .font(Theme.Typography.heading)
                 .foregroundStyle(Theme.Palette.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
             if let subtitle {
                 Text(subtitle)
                     .font(Theme.Typography.body)
@@ -133,6 +134,7 @@ struct EVSTextField: View {
             .textFieldStyle(.plain)
             .font(Theme.Typography.button)
             .foregroundStyle(Theme.Palette.textPrimary)
+            .tint(Theme.Palette.active)
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background(shape.fill(Theme.Palette.surface))
@@ -141,6 +143,23 @@ struct EVSTextField: View {
             .onSubmit(onSubmit)
             .onAppear {
                 focused = true
+            }
+    }
+}
+
+/// Holds its content back for a moment, then fades it in. For a loading mark, so
+/// something that loads at once never flashes one.
+struct AppearsAfterDelay: ViewModifier {
+    var delay = 0.3
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .onAppear {
+                withAnimation(Theme.Motion.quick.delay(delay)) {
+                    shown = true
+                }
             }
     }
 }

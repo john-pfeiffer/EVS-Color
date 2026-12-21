@@ -32,6 +32,12 @@ struct EVSButtonStyle: ButtonStyle {
             case .regular, .large: return Theme.Typography.button
             }
         }
+
+        /// Small buttons sit inside rows and toasts, close to a rounded edge, so their
+        /// corners are tighter to stay concentric with it.
+        var radius: CGFloat {
+            self == .small ? Theme.Radius.inner : Theme.Radius.control
+        }
     }
 
     var kind: Kind = .secondary
@@ -40,6 +46,8 @@ struct EVSButtonStyle: ButtonStyle {
     /// buttons pressed over and over stay still.
     var pressScale = false
     var fullWidth = false
+    /// Keeps a button whose title changes from changing size.
+    var minWidth: CGFloat?
 
     func makeBody(configuration: Configuration) -> some View {
         EVSButtonBody(configuration: configuration, style: self)
@@ -59,13 +67,13 @@ private struct EVSButtonBody: View {
         let hovered = isEnabled && (forced?.hovered ?? hovering)
         let pressed = isEnabled && (forced?.pressed ?? configuration.isPressed)
         let focused = isEnabled && (forced?.focused ?? isFocused)
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: style.size.radius, style: .continuous)
         configuration.label
             .font(style.size.font)
             .lineLimit(1)
             .foregroundStyle(foreground)
             .padding(.horizontal, style.size.padding)
-            .frame(maxWidth: style.fullWidth ? .infinity : nil)
+            .frame(minWidth: style.minWidth, maxWidth: style.fullWidth ? .infinity : nil)
             .frame(height: style.size.height)
             .background(shape.fill(fill(hovered: hovered, pressed: pressed)))
             .overlay {
@@ -125,7 +133,8 @@ private struct EVSIconButtonBody: View {
         let hovered = isEnabled && (forced?.hovered ?? hovering)
         let pressed = isEnabled && (forced?.pressed ?? configuration.isPressed)
         let focused = isEnabled && (forced?.focused ?? isFocused)
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+        let shape = RoundedRectangle(
+            cornerRadius: style.size <= 24 ? Theme.Radius.inner : Theme.Radius.control, style: .continuous)
         configuration.label
             .foregroundStyle(foreground)
             .frame(width: style.size, height: style.size)

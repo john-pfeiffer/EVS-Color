@@ -23,6 +23,30 @@ struct ExportJob: Equatable {
     var progress: Double
 }
 
+/// The pages of the inspector.
+enum InspectorTab: String, CaseIterable, Identifiable {
+    case grade, effects, masks
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .grade: return "Grade"
+        case .effects: return "Effects"
+        case .masks: return "Masks"
+        }
+    }
+}
+
+/// A short notice shown over the viewer, with at most one action.
+struct ToastMessage: Identifiable {
+    let id = UUID()
+    var title: String
+    var detail = ""
+    var actionTitle: String?
+    var action: (() -> Void)?
+}
+
 /// Collects file URLs delivered on background queues during a drop.
 private final class DroppedURLs: @unchecked Sendable {
     private let lock = NSLock()
@@ -81,6 +105,17 @@ final class AppModel: ObservableObject {
         didSet { pushOverlay() }
     }
 
+    /// The page of the inspector that is open. A mask is outlined and can be dragged in
+    /// the viewer only while the Masks page is open, so it never gets in the way of
+    /// judging the picture.
+    @Published var inspectorTab = InspectorTab(rawValue: UserDefaults.standard.string(forKey: "inspectorTab") ?? "") ?? .grade {
+        didSet {
+            guard inspectorTab != oldValue else { return }
+            UserDefaults.standard.set(inspectorTab.rawValue, forKey: "inspectorTab")
+            pushOverlay()
+        }
+    }
+
     /// Before/after: shows the file untouched.
     @Published var showOriginal = false {
         didSet { viewer.bypass = showOriginal }
@@ -95,6 +130,7 @@ final class AppModel: ObservableObject {
     @Published var alert: AlertMessage?
     @Published var showExport = false
     @Published var showPresetPrompt = false
+    @Published private(set) var toast: ToastMessage?
 
     @Published var videoExport = VideoExportOptions()
     @Published var photoFormat = PhotoFormat.jpeg
@@ -118,6 +154,7 @@ final class AppModel: ObservableObject {
     private var saveTask: Task<Void, Never>?
     private var exporter: VideoExporter?
     private var keyMonitor: Any?
+    private var toastTask: Task<Void, Never>?
 
     static let shared = AppModel()
 
@@ -145,6 +182,16 @@ final class AppModel: ObservableObject {
         grade.masks.first { $0.id == selectedMaskID }
     }
 
+    /// The selected mask while the Masks page is open: the one drawn and dragged in the viewer.
+    var editableMask: MaskLayer? {
+        inspectorTab == .masks ? selectedMask : nil
+    }
+
+    /// A dialog is open over the window.
+    var isModalOpen: Bool {
+        showExport || showPresetPrompt || alert != nil
+    }
+
     // MARK: - Keyboard
 
     /// Single-key shortcuts for the viewer: Space plays, the arrow keys step a frame,
@@ -159,6 +206,7 @@ final class AppModel: ObservableObject {
 
     private func handleKey(_ event: NSEvent) -> Bool {
         guard let window = event.window, window === viewer.window, window.attachedSheet == nil,
+              !isModalOpen, !PopupCenter.shared.isMenuOpen,
               !(window.firstResponder is NSText),
               event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
               selectedItem != nil else { return false }
@@ -501,7 +549,7 @@ final class AppModel: ObservableObject {
     }
 
     private func pushOverlay() {
-        viewer.overlayMask = showMaskOverlay ? selectedMaskID : nil
+        viewer.overlayMask = showMaskOverlay && inspectorTab == .masks ? selectedMaskID : nil
     }
 
     // MARK: - LUTs
@@ -609,6 +657,48 @@ final class AppModel: ObservableObject {
     func deletePreset(_ preset: Preset) {
         presets.removeAll { $0.id == preset.id }
         library.save(presets, to: "presets.json")
+        showToast(ToastMessage(title: "Preset deleted", detail: preset.name, actionTitle: "Undo", action: { [weak self] in
+            self?.restorePreset(preset)
+        }))
+    }
+
+    private func restorePreset(_ preset: Preset) {
+        guard !presets.contains(where: { $0.id == preset.id }) else { return }
+        presets.append(preset)
+        presets.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        library.save(presets, to: "presets.json")
+    }
+
+    // MARK: - Notices
+
+    /// Shows a notice over the viewer. It goes away by itself after a while.
+    func showToast(_ message: ToastMessage, for seconds: Double = 6) {
+        toastTask?.cancel()
+        toast = message
+        let id = message.id
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.toast?.id == id else { return }
+            self.toast = nil
+        }
+    }
+
+    func dismissToast() {
+        toastTask?.cancel()
+        toastTask = nil
+        toast = nil
+    }
+
+    func performToastAction() {
+        let action = toast?.action
+        dismissToast()
+        action?()
+    }
+
+    private func exportFinished(_ destination: URL) {
+        showToast(ToastMessage(
+            title: "Export finished", detail: destination.lastPathComponent, actionTitle: "Show in Finder",
+            action: { NSWorkspace.shared.activateFileViewerSelecting([destination]) }), for: 12)
     }
 
     // MARK: - Export
@@ -616,6 +706,7 @@ final class AppModel: ObservableObject {
     /// Asks where to save, then exports the selected file with its grade.
     func runExport() {
         guard let item = selectedItem, exportJob == nil else { return }
+        dismissToast()
         let panel = NSSavePanel()
         let baseName = item.url.deletingPathExtension().lastPathComponent + " graded"
         let fileExtension: String
@@ -657,7 +748,7 @@ final class AppModel: ObservableObject {
                     self?.exportJob?.progress = fraction
                 }
                 exportJob = nil
-                NSWorkspace.shared.activateFileViewerSelecting([destination])
+                exportFinished(destination)
             } catch {
                 exportJob = nil
                 if case VideoExportError.cancelled = error {
@@ -683,7 +774,7 @@ final class AppModel: ObservableObject {
             let rendered = try renderer.renderImage(source: photo.source, options: options)
             try PhotoExporter.write(
                 texture: rendered, to: destination, format: photoFormat, quality: photoQuality, metadataFrom: item.url)
-            NSWorkspace.shared.activateFileViewerSelecting([destination])
+            exportFinished(destination)
         } catch {
             alert = AlertMessage(title: "Export failed", message: error.localizedDescription)
         }

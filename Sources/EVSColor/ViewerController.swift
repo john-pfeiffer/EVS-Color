@@ -27,6 +27,10 @@ final class HistogramModel: ObservableObject {
 final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     @Published private(set) var layout = ViewerLayout()
     @Published private(set) var failure: String?
+    /// The mask handle under the pointer and the one being dragged; the overlay
+    /// highlights them.
+    @Published private(set) var hoveredHandle: MaskHandle?
+    @Published private(set) var draggedHandle: MaskHandle?
     let histogram = HistogramModel()
 
     private(set) var renderer: Renderer?
@@ -73,7 +77,8 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     private var targetHeight: Double = 0
     private var maskGrabOffset = CGSize.zero
 
-    static let background: Float = 0.11
+    /// The neutral surround of the picture (#0B0B0B), darker than the panels around it.
+    static let background: Float = 11.0 / 255.0
 
     override init() {
         super.init()
@@ -385,7 +390,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
 
     /// The handle of the selected mask under a view position, if any.
     func maskHandle(at p: CGPoint) -> MaskHandle? {
-        guard layout.hasImage, let mask = model?.selectedMask else { return nil }
+        guard layout.hasImage, let mask = model?.editableMask else { return nil }
         var best: MaskHandle?
         var bestDistance = CGFloat(14)
         for entry in MaskGeometry.handles(for: mask, aspect: imageAspect) {
@@ -399,9 +404,18 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         return best
     }
 
+    /// Tells the viewer where the pointer is (nil when it has left), for the hover highlight.
+    func pointerMoved(to p: CGPoint?) {
+        let handle = p.flatMap { maskHandle(at: $0) }
+        if handle != hoveredHandle {
+            hoveredHandle = handle
+        }
+    }
+
     func beginMaskDrag(_ handle: MaskHandle, at p: CGPoint) {
         maskGrabOffset = .zero
-        if let mask = model?.selectedMask,
+        draggedHandle = handle
+        if let mask = model?.editableMask,
            let entry = MaskGeometry.handles(for: mask, aspect: imageAspect).first(where: { $0.handle == handle }) {
             let position = viewPoint(entry.point)
             maskGrabOffset = CGSize(width: position.x - p.x, height: position.y - p.y)
@@ -420,6 +434,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     }
 
     func endMaskDrag() {
+        draggedHandle = nil
         model?.endInteraction()
     }
 }
@@ -430,6 +445,7 @@ final class ViewerMTKView: MTKView {
     private var dragHandle: MaskHandle?
     private var isPanning = false
     private var lastDrag = CGPoint.zero
+    private var tracking: NSTrackingArea?
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -448,6 +464,7 @@ final class ViewerMTKView: MTKView {
         if let handle = controller?.maskHandle(at: p) {
             dragHandle = handle
             controller?.beginMaskDrag(handle, at: p)
+            NSCursor.closedHand.set()
         } else if event.clickCount == 2 {
             controller?.toggleZoom(at: p)
         } else {
@@ -471,6 +488,42 @@ final class ViewerMTKView: MTKView {
         }
         dragHandle = nil
         isPanning = false
+        updateHover(at: location(event))
+    }
+
+    // The pointer shows what a click would do: an open hand over a mask handle, a
+    // closed one while it is held.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking {
+            removeTrackingArea(tracking)
+        }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateHover(at: location(event))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        controller?.pointerMoved(to: nil)
+        NSCursor.arrow.set()
+    }
+
+    private func updateHover(at p: CGPoint) {
+        let inside = p.x >= 0 && p.y >= 0 && p.x <= bounds.width && p.y <= bounds.height
+        controller?.pointerMoved(to: inside ? p : nil)
+        if dragHandle != nil {
+            NSCursor.closedHand.set()
+        } else if controller?.hoveredHandle != nil {
+            NSCursor.openHand.set()
+        } else {
+            NSCursor.arrow.set()
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {

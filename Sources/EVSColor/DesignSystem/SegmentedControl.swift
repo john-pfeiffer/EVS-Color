@@ -12,6 +12,9 @@ struct EVSSegmentedControl<Value: Hashable>: View {
     let options: [(value: Value, title: String)]
     var style: EVSSegmentStyle = .subtle
     var height: CGFloat = Theme.Size.control
+    /// The pill slides to the new choice. Switched off where the choice changes many
+    /// times a minute and the slide would only be in the way.
+    var animated = true
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -42,7 +45,7 @@ struct EVSSegmentedControl<Value: Hashable>: View {
                         .fill(pillFill)
                         .frame(width: width)
                         .offset(x: CGFloat(index) * width)
-                        .animation(reduceMotion ? nil : Theme.Motion.quick, value: index)
+                        .animation(animated && !reduceMotion ? Theme.Motion.quick : nil, value: index)
                 }
             }
         }

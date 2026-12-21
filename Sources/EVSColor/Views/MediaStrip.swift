@@ -5,79 +5,151 @@ import SwiftUI
 struct MediaStrip: View {
     @EnvironmentObject private var model: AppModel
 
+    static let thumbnail = CGSize(width: 96, height: 54)
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: true) {
-            HStack(spacing: 8) {
+        EVSScrollArea(axis: .horizontal) {
+            HStack(alignment: .top, spacing: Theme.Space.x1) {
                 ForEach(model.items) { item in
                     MediaCell(item: item, isSelected: item.id == model.selectedID)
-                        .onTapGesture { model.select(item.id) }
-                        .contextMenu {
-                            Button("Show in Finder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([item.url])
-                            }
-                            Button("Remove from List") {
-                                model.remove(item.id)
-                            }
-                        }
                 }
                 Button {
                     model.openPanel()
                 } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "plus").font(.title3)
-                        Text("Add").font(.caption)
+                    VStack(spacing: Theme.Space.x1) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("Add")
+                            .font(Theme.Typography.small)
                     }
-                    .frame(width: 72, height: 54)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .background(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                .help("Open photos, videos or LUTs (⌘O)")
+                .buttonStyle(AddTileStyle())
+                .padding(3)
+                .evsTooltip("Open photos, videos or LUTs  ⌘O")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 9)
+            .padding(.top, 9)
+            .padding(.bottom, Theme.Space.x2)
         }
-        .frame(height: 98)
+        .frame(height: 100)
+        .background(Theme.Palette.background)
+        .hairline(.top)
+    }
+}
+
+/// The "Add" tile at the end of the strip.
+private struct AddTileStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        AddTileBody(configuration: configuration)
+    }
+}
+
+private struct AddTileBody: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)
+        configuration.label
+            .foregroundStyle(hovering ? Theme.Palette.textPrimary : Theme.Palette.textTertiary)
+            .frame(width: MediaStrip.thumbnail.width, height: MediaStrip.thumbnail.height)
+            .background(shape.fill(configuration.isPressed ? Theme.Palette.surfaceBright : hovering ? Theme.Palette.surfaceRaised : Theme.Palette.surface))
+            .overlay {
+                if isFocused {
+                    FocusRing(shape: shape)
+                }
+            }
+            .contentShape(shape)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(Theme.Motion.quick, value: configuration.isPressed)
+            .onHover { hovering = $0 }
     }
 }
 
 private struct MediaCell: View {
+    @EnvironmentObject private var model: AppModel
     let item: MediaItem
     let isSelected: Bool
+    @State private var hovering = false
 
     var body: some View {
+        let size = MediaStrip.thumbnail
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)
         VStack(spacing: 3) {
-            ZStack(alignment: .bottomTrailing) {
+            ZStack {
                 if let thumbnail = item.thumbnail {
                     Image(nsImage: thumbnail)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
-                        .frame(width: 96, height: 54)
+                        .frame(width: size.width, height: size.height)
                         .clipped()
                 } else {
-                    Rectangle().fill(Color.primary.opacity(0.08)).frame(width: 96, height: 54)
-                }
-                if item.kind == .video {
-                    Image(systemName: "video.fill")
-                        .font(.system(size: 9))
-                        .padding(3)
-                        .background(Color.black.opacity(0.55))
-                        .foregroundStyle(.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                        .padding(3)
+                    Theme.Palette.surface
+                        .frame(width: size.width, height: size.height)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2))
+            .clipShape(shape)
+            // A faint inner line keeps a dark picture from melting into the panel.
+            .overlay(shape.strokeBorder(Color.white.opacity(hovering && !isSelected ? 0.25 : 0.10), lineWidth: 1))
+            .overlay(alignment: .bottomLeading) {
+                if item.kind == .video {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .frame(width: 16, height: 16)
+                        .background(Circle().fill(Color.black.opacity(0.6)))
+                        .padding(Theme.Space.x1)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                Button {
+                    model.remove(item.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(Color.black.opacity(0.65)))
+                        // The target is a little larger than the mark.
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(hovering ? 1 : 0)
+                .accessibilityLabel("Remove \(item.name) from the list")
+            }
+            .padding(3)
+            // The selection ring follows the picture's corners at a constant distance.
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.inner + 3, style: .continuous)
+                    .strokeBorder(isSelected ? Theme.Palette.active : Color.clear, lineWidth: 1.5)
+            )
             Text(item.name)
-                .font(.caption2)
+                .font(Theme.Typography.small)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(width: 96)
-                .foregroundStyle(isSelected ? .primary : .secondary)
+                .frame(width: size.width)
+                .foregroundStyle(isSelected ? Theme.Palette.textPrimary : Theme.Palette.textTertiary)
         }
         .contentShape(Rectangle())
-        .help(item.camera.map { "\(item.name) — \($0)" } ?? item.name)
+        .onHover { hovering = $0 }
+        .onTapGesture {
+            model.select(item.id)
+        }
+        .contextMenu {
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([item.url])
+            }
+            Button("Remove from List") {
+                model.remove(item.id)
+            }
+        }
+        .evsTooltip(item.camera.map { "\(item.name) · \($0)" } ?? item.name)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(item.name)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

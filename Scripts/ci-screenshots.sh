@@ -1,6 +1,7 @@
 #!/bin/bash
-# CI only: launches the packaged app on generated sample media and saves screenshots,
-# so the interface can be reviewed from a build without a Mac at hand.
+# CI only: launches the packaged app on generated sample media, drives it with real
+# keyboard and mouse input, and saves screenshots, so the interface can be reviewed
+# from a build without a Mac at hand.
 #
 #   Scripts/ci-screenshots.sh [output folder]
 #
@@ -12,6 +13,8 @@ OUT="${1:-build/screenshots}"
 SAMPLES="${RUNNER_TEMP:-/tmp}/evs-samples"
 SUPPORT="$HOME/Library/Application Support/EVS Color"
 MASK_ID="11111111-2222-3333-4444-555555555555"
+LONG_NAME="A very long file name straight off the camera card 2026-12-21 14.32.07 (edited copy 2).png"
+LONG_LUT="XT4_FLog_FGamut_to_WDR_BT.709_33grid_V.1.01 (my tweaked copy)"
 mkdir -p "$OUT" "$SUPPORT/LUTs"
 
 swift build -c release --product evs-sample || exit 1
@@ -19,6 +22,7 @@ swift build -c release --product evs-pointer || exit 1
 BIN="$(swift build -c release --show-bin-path)"
 "$BIN/evs-sample" "$SAMPLES" || exit 1
 POINTER="$BIN/evs-pointer"
+cp "$SAMPLES/sample-photo.png" "$SAMPLES/$LONG_NAME"
 
 # A small creative LUT for the LUT library: warm highlights, cool shadows.
 python3 - "$SUPPORT/LUTs/Warm Cool.cube" <<'PY'
@@ -35,21 +39,41 @@ with open(sys.argv[1], "w") as f:
                 f.write("%.6f %.6f %.6f\n" % (
                     min(max(R + 0.10 * t, 0), 1), min(max(G + 0.01 * t, 0), 1), min(max(B - 0.12 * t, 0), 1)))
 PY
+cp "$SUPPORT/LUTs/Warm Cool.cube" "$SUPPORT/LUTs/$LONG_LUT.cube"
 
-# seed <movie|photo> <grades JSON, with MOVIE and PHOTO standing for the sample paths>
+# seed <movie|photo|long> <grades JSON, with MOVIE, PHOTO and LONG standing for the sample paths>
 seed() {
-  python3 - "$SUPPORT" "$SAMPLES" "$1" "$2" <<'PY'
+  python3 - "$SUPPORT" "$SAMPLES" "$1" "$2" "$LONG_NAME" <<'PY'
 import json, os, sys
-support, samples, selected, grades = sys.argv[1:5]
-movie = os.path.join(samples, "sample-flog.mov")
-photo = os.path.join(samples, "sample-photo.png")
+support, samples, selected, grades, long_name = sys.argv[1:6]
+paths = {
+    "MOVIE": os.path.join(samples, "sample-flog.mov"),
+    "PHOTO": os.path.join(samples, "sample-photo.png"),
+    "LONG": os.path.join(samples, long_name),
+}
 data = json.loads(grades)
-session = {"files": [movie, photo], "selected": movie if selected == "movie" else photo}
+files = [paths["MOVIE"], paths["PHOTO"]]
+if selected == "long":
+    files.append(paths["LONG"])
+session = {"files": files, "selected": paths[selected.upper()]}
 if "selectedMask" in data:
     session["selectedMask"] = data.pop("selectedMask")
-grades = {{"MOVIE": movie, "PHOTO": photo}[key]: value for key, value in data.items()}
+grades = {paths[key]: value for key, value in data.items()}
 json.dump(session, open(os.path.join(support, "session.json"), "w"))
 json.dump(grades, open(os.path.join(support, "grades.json"), "w"))
+PY
+}
+
+# Prints one value from the saved grades, e.g. `saved PHOTO basic exposure`.
+saved() {
+  python3 - "$SUPPORT" "$SAMPLES" "$LONG_NAME" "$@" <<'PY'
+import json, os, sys
+support, samples, long_name, which = sys.argv[1:5]
+name = {"MOVIE": "sample-flog.mov", "PHOTO": "sample-photo.png", "LONG": long_name}[which]
+value = json.load(open(os.path.join(support, "grades.json"))).get(os.path.join(samples, name), {})
+for key in sys.argv[5:]:
+    value = value[int(key)] if isinstance(value, list) else value.get(key, {})
+print(value)
 PY
 }
 
@@ -59,20 +83,29 @@ SCREEN="$(osascript -e 'tell application "Finder" to get bounds of window of des
 SCREEN_W="$(echo "$SCREEN" | cut -d, -f3)"
 SCREEN_H="$(echo "$SCREEN" | cut -d, -f4)"
 echo "screen: ${SCREEN_W:-?} x ${SCREEN_H:-?}"
-FIT="tell application \"System Events\" to tell (first process whose name is \"EVSColor\")
-  set position of window 1 to {0, 26}
-  set size of window 1 to {${SCREEN_W:-1024}, $(( ${SCREEN_H:-768} - 26 ))}
-end tell"
+WIN_X=0
+WIN_Y=26
+WIN_W="${SCREEN_W:-1024}"
+WIN_H="$(( ${SCREEN_H:-768} - WIN_Y ))"
+
+resize() {
+  osascript -e "tell application \"System Events\" to tell (first process whose name is \"EVSColor\")
+    set position of window 1 to {$WIN_X, $WIN_Y}
+    set size of window 1 to {$1, $2}
+  end tell" || echo "note: could not resize the window"
+  sleep 1
+}
 
 KEY_SPACE='tell application "System Events" to key code 49'
 KEY_EXPORT='tell application "System Events" to keystroke "e" using command down'
 KEY_RETURN='tell application "System Events" to key code 36'
+KEY_ESCAPE='tell application "System Events" to key code 53'
+KEY_DOWN='tell application "System Events" to key code 125'
 
 launch() {
   open "$APP" --args "$@"
   sleep 6
-  osascript -e "$FIT" || echo "note: could not resize the window"
-  sleep 1
+  resize "$WIN_W" "$WIN_H"
 }
 
 press() {
@@ -84,14 +117,17 @@ capture() {
   screencapture -x "$OUT/$1.png" || echo "note: screencapture failed for $1"
 }
 
+# With the pointer in the picture, for shots that are about hovering or dragging.
+capture_pointer() {
+  screencapture -x -C "$OUT/$1.png" || echo "note: screencapture failed for $1"
+}
+
 quit_app() {
   pkill -x EVSColor
   sleep 2
 }
 
 # Real mouse input. Positions are window points from the window's top-left corner.
-WIN_X=0
-WIN_Y=26
 pointer() {
   local command="$1"
   shift
@@ -105,35 +141,15 @@ pointer() {
 }
 "$POINTER" check
 
-# The component gallery: every control in every state.
-WIN_W="${SCREEN_W:-1024}"
-launch -gallery 1
-capture g1-basics
-pointer move $(( WIN_W - 45 )) 24
-capture g1-hover-export
-pointer move $(( WIN_W - 203 )) 24
-POINTER_PAUSE=2 pointer move $(( WIN_W - 204 )) 24
-capture g1-tooltip
-pointer click $(( WIN_W - 128 )) 24
-capture g1-menu-open
-press 'tell application "System Events" to key code 125' 1
-press 'tell application "System Events" to key code 125' 1
-capture g1-menu-keyboard
-press 'tell application "System Events" to key code 53' 1
-capture g1-menu-closed
-quit_app
-
-launch -gallery 2
-capture g2-controls
-quit_app
-
-launch -gallery 3
-capture g3-overlays
-quit_app
-
-# Sections of the inspector can start collapsed, to bring the lower ones into view.
-UPPER_CLOSED=(-section.Input NO -section.Light NO -section.Colour NO "-section.Colour Wheels" NO)
-ONLY_MASKS=("${UPPER_CLOSED[@]}" -section.Look NO -section.Effects NO)
+# Where things are, for the pointer. The inspector is 340 wide on the right; the left
+# column holds the top bar (48), the viewer, the transport (44) and the strip (100).
+LEFT_W=$(( WIN_W - 340 ))
+PRESETS_X=$(( LEFT_W - 129 ))
+ORIGINAL_X=$(( LEFT_W - 195 ))
+FIELD_X=$(( WIN_W - 124 ))
+PROFILE_Y=190
+EXPOSURE_Y=336
+EXPOSURE_ZERO_X=$(( WIN_W - 148 ))
 
 VIDEO_GRADE='{"MOVIE": {"input": {"profile": 1}, "basic": {"contrast": 10, "saturation": 8},
   "glow": {"amount": 45, "threshold": 70, "radius": 60}, "vignette": {"amount": 30}}}'
@@ -145,47 +161,101 @@ PHOTO_GRADE='{"PHOTO": {"basic": {"exposure": -0.3, "temperature": 15},
             {"name": "Gradient 1", "shape": "linear", "centerY": 0.7, "radiusX": 0.25, "rotation": 180, "exposure": 0.6}]},
   "selectedMask": "'"$MASK_ID"'"}'
 
+# ---- The component gallery: every control in every state.
+launch -gallery 1
+capture g1-basics
+pointer click $(( WIN_W - 128 )) 24
+press "$KEY_DOWN" 1
+press "$KEY_DOWN" 1
+capture g1-menu-keyboard
+press "$KEY_ESCAPE" 1
+quit_app
+launch -gallery 2
+capture g2-controls
+quit_app
+launch -gallery 3
+capture g3-overlays
+quit_app
+
+# ---- The app itself.
 seed movie '{}'
-launch
+launch -inspectorTab grade
 capture 1-video-as-shot
 quit_app
 
 seed movie "$VIDEO_GRADE"
-launch
+launch -inspectorTab grade
 capture 2-video-flog-graded
+pointer move "$ORIGINAL_X" 24
+POINTER_PAUSE=2 pointer move $(( ORIGINAL_X + 1 )) 24
+capture_pointer 2b-tooltip
+pointer click "$PRESETS_X" 24
+capture 2c-presets-menu
+press "$KEY_ESCAPE" 1
 quit_app
 
 seed movie '{"MOVIE": {"input": {"profile": 1}, "look": {"lut": "Warm Cool", "intensity": 100}}}'
-launch
+launch -inspectorTab grade
 press "$KEY_SPACE"
 capture 3-video-playing
+press "$KEY_SPACE" 1
 quit_app
 
 seed photo "$PHOTO_GRADE"
-launch
-capture 4-photo-masks
+launch -inspectorTab grade
+capture 4-photo-grade
+# A dropdown, opened with the mouse and walked with the keyboard.
+pointer click "$FIELD_X" "$PROFILE_Y"
+press "$KEY_DOWN" 1
+capture 4b-dropdown-open
+press "$KEY_ESCAPE" 1
+# Drag the Exposure slider two stops to the right and see what was saved.
+BEFORE="$(saved PHOTO basic exposure)"
+pointer move $(( EXPOSURE_ZERO_X - 5 )) "$EXPOSURE_Y"
+capture_pointer 4c-slider-hover
+pointer down $(( EXPOSURE_ZERO_X - 5 )) "$EXPOSURE_Y"
+pointer dragto $(( EXPOSURE_ZERO_X + 26 )) "$EXPOSURE_Y"
+capture_pointer 4d-slider-dragging
+pointer up $(( EXPOSURE_ZERO_X + 26 )) "$EXPOSURE_Y"
+sleep 2
+capture 4e-slider-after
+quit_app
+echo "::notice title=Slider drag with a real mouse::exposure $BEFORE -> $(saved PHOTO basic exposure) (expected about 1.69)"
+
+seed photo "$PHOTO_GRADE"
+launch -inspectorTab effects
+capture 5-photo-effects
 quit_app
 
-launch "${UPPER_CLOSED[@]}"
-capture 5-photo-look-and-effects
+launch -inspectorTab masks
+capture 6-photo-masks
+# The radial mask's centre handle: hover it, then drag it down and to the left.
+MASK_X=$(( 24 + (LEFT_W - 48) * 72 / 100 ))
+IMAGE_H=$(( (LEFT_W - 48) * 2 / 3 ))
+MASK_Y=$(( 48 + (WIN_H - 192 - IMAGE_H) / 2 + IMAGE_H / 5 ))
+pointer move "$MASK_X" "$MASK_Y"
+capture_pointer 6b-mask-handle-hover
+pointer down "$MASK_X" "$MASK_Y"
+pointer dragto $(( MASK_X - 100 )) $(( MASK_Y + 100 ))
+capture_pointer 6c-mask-dragging
+pointer up $(( MASK_X - 100 )) $(( MASK_Y + 100 ))
+sleep 2
+capture 6d-mask-after
 quit_app
+echo "::notice title=Mask drag with a real mouse::centre 0.72, 0.2 -> $(saved PHOTO masks 0 centerX), $(saved PHOTO masks 0 centerY) (expected about 0.56, 0.44)"
 
-launch "${ONLY_MASKS[@]}"
-capture 6-photo-mask-settings
-quit_app
-
-# A real export through the interface: Export sheet, save panel, then the written file.
+# ---- A real export through the interface: dialog, save panel, then the written file.
 export_through_ui() {
   local name="$1" file="$2"
   rm -f "$HOME/Documents/$file" "$HOME/Desktop/$file"
-  launch
+  launch -inspectorTab grade
   press "$KEY_EXPORT"
-  capture "$name-sheet"
+  capture "$name-dialog"
   press "$KEY_RETURN" 3
   capture "$name-save-panel"
   press "$KEY_RETURN" 1
   capture "$name-running"
-  sleep 12
+  sleep 5
   capture "$name-done"
   quit_app
   local found
@@ -204,5 +274,41 @@ export_through_ui 7-video-export "sample-flog graded.mov"
 
 seed photo "$PHOTO_GRADE"
 export_through_ui 8-photo-export "sample-photo graded.jpg"
+
+# ---- Content that tries to break the layout: a very long file name and LUT name, the
+# most masks a file can have, and the smallest window.
+EIGHT_MASKS="$(python3 - "$LONG_LUT" <<'PY'
+import json, sys
+masks = []
+for i in range(8):
+    shape = ["radial", "linear", "none"][i % 3]
+    masks.append({
+        "name": ["Radial", "Gradient", "Luminance"][i % 3] + " %d" % (i // 3 + 1) + (" with a much longer name than usual" if i == 4 else ""),
+        "shape": shape, "enabled": i != 5, "centerX": 0.2 + 0.08 * i, "centerY": 0.3 + 0.05 * i,
+        "radiusX": 0.15, "radiusY": 0.12, "exposure": 0.2 * (i - 3),
+        "lumaEnabled": shape == "none", "lumaLow": 60, "lumaHigh": 100})
+masks[0]["id"] = "11111111-2222-3333-4444-555555555555"
+print(json.dumps({"LONG": {"basic": {"exposure": -1.25, "contrast": -100, "temperature": 100},
+                           "look": {"lut": sys.argv[1], "intensity": 55}, "masks": masks},
+                  "selectedMask": "11111111-2222-3333-4444-555555555555"}))
+PY
+)"
+seed long "$EIGHT_MASKS"
+launch -inspectorTab masks
+capture 9-long-names-eight-masks
+quit_app
+launch -inspectorTab grade
+resize 940 600
+capture 9b-smallest-window
+quit_app
+
+# ---- Nothing open.
+python3 - "$SUPPORT" <<'PY'
+import json, os, sys
+json.dump({"files": []}, open(os.path.join(sys.argv[1], "session.json"), "w"))
+PY
+launch
+capture 10-empty
+quit_app
 
 ls -la "$OUT"

@@ -110,15 +110,20 @@ final class PopupCenter: ObservableObject {
         guard let menu, menu.items.indices.contains(index) else { return }
         let item = menu.items[index]
         guard item.kind == .action, item.isEnabled else { return }
-        // The menu goes away at once; the action never waits for the fade.
+        // The menu goes away at once; the action never waits for the fade. It runs on
+        // the next turn of the run loop so one that opens a panel is not inside the click.
         dismissMenu()
-        item.action()
+        DispatchQueue.main.async {
+            item.action()
+        }
     }
 
     func activateTrailing(_ index: Int) {
         guard let menu, menu.items.indices.contains(index), let action = menu.items[index].trailingAction else { return }
         dismissMenu()
-        action()
+        DispatchQueue.main.async {
+            action()
+        }
     }
 
     private func moveHighlight(_ delta: Int) {

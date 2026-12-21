@@ -1,8 +1,9 @@
 import EVSColorCore
 import SwiftUI
 
-/// Outline and handles of the selected mask, drawn over the viewer. It only draws:
-/// the Metal view underneath handles the mouse, so zoom and pan keep working.
+/// Outline and handles of the selected mask, drawn over the viewer while the Masks page
+/// is open. It only draws: the Metal view underneath handles the mouse, so zoom and pan
+/// keep working.
 struct MaskOverlayView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var viewer: ViewerController
@@ -12,7 +13,8 @@ struct MaskOverlayView: View {
         // closure itself then works on plain values.
         let layout = viewer.layout
         let aspect = viewer.imageAspect
-        let visibleMask = layout.hasImage && !model.showOriginal ? model.selectedMask : nil
+        let visibleMask = layout.hasImage && !model.showOriginal ? model.editableMask : nil
+        let active = viewer.draggedHandle ?? viewer.hoveredHandle
         return Canvas { context, _ in
             guard let mask = visibleMask, mask.shape != .none else { return }
             let rect = layout.imageRect
@@ -20,10 +22,11 @@ struct MaskOverlayView: View {
             func point(_ p: MaskPoint) -> CGPoint {
                 CGPoint(x: rect.minX + CGFloat(p.x) * rect.width, y: rect.minY + CGFloat(p.y) * rect.height)
             }
-            func stroke(_ path: Path, dashed: Bool = false) {
-                let style = StrokeStyle(lineWidth: 1.5, dash: dashed ? [5, 4] : [])
-                context.stroke(path, with: .color(Color.black.opacity(0.55)), style: StrokeStyle(lineWidth: 3, dash: dashed ? [5, 4] : []))
-                context.stroke(path, with: .color(Color.white.opacity(0.95)), style: style)
+            // A white line with a dark edge reads on any picture.
+            func stroke(_ path: Path, in target: GraphicsContext, dashed: Bool = false) {
+                let dash: [CGFloat] = dashed ? [5, 4] : []
+                target.stroke(path, with: .color(Color.black.opacity(0.5)), style: StrokeStyle(lineWidth: 3, dash: dash))
+                target.stroke(path, with: .color(Color.white.opacity(0.95)), style: StrokeStyle(lineWidth: 1.5, dash: dash))
             }
             func polygon(_ points: [MaskPoint]) -> Path {
                 var path = Path()
@@ -44,7 +47,7 @@ struct MaskOverlayView: View {
 
             switch mask.shape {
             case .radial:
-                stroke(polygon(MaskGeometry.ellipse(for: mask, aspect: aspect)))
+                stroke(polygon(MaskGeometry.ellipse(for: mask, aspect: aspect)), in: context)
                 let inner = MaskGeometry.innerScale(for: mask)
                 if inner > 0.02 {
                     let path = polygon(MaskGeometry.ellipse(for: mask, aspect: aspect, scale: inner))
@@ -56,9 +59,7 @@ struct MaskOverlayView: View {
                     var path = Path()
                     path.move(to: point(a))
                     path.addLine(to: point(b))
-                    let style = StrokeStyle(lineWidth: 1.5, dash: dashed ? [5, 4] : [])
-                    clipped.stroke(path, with: .color(Color.black.opacity(0.55)), style: StrokeStyle(lineWidth: 3, dash: dashed ? [5, 4] : []))
-                    clipped.stroke(path, with: .color(Color.white.opacity(0.95)), style: style)
+                    stroke(path, in: clipped, dashed: dashed)
                 }
             case .none:
                 break
@@ -66,10 +67,19 @@ struct MaskOverlayView: View {
 
             for entry in MaskGeometry.handles(for: mask, aspect: aspect) {
                 let center = point(entry.point)
-                let radius: CGFloat = entry.handle == .center ? 6 : 5
+                let isActive = entry.handle == active
+                // The handle that moves the whole mask is a little larger than the others.
+                let radius: CGFloat = (entry.handle == .center ? 6 : 5) + (isActive ? 1.5 : 0)
                 let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+                if isActive {
+                    context.fill(Path(ellipseIn: rect.insetBy(dx: -6, dy: -6)), with: .color(Color.white.opacity(0.22)))
+                }
                 context.fill(Path(ellipseIn: rect.insetBy(dx: -1.5, dy: -1.5)), with: .color(Color.black.opacity(0.6)))
-                context.fill(Path(ellipseIn: rect), with: .color(entry.handle == .center ? Color.accentColor : Color.white))
+                context.fill(Path(ellipseIn: rect), with: .color(Color.white))
+                if entry.handle == .center {
+                    let dot = CGRect(x: center.x - 1.5, y: center.y - 1.5, width: 3, height: 3)
+                    context.fill(Path(ellipseIn: dot), with: .color(Color.black.opacity(0.7)))
+                }
             }
         }
         .allowsHitTesting(false)

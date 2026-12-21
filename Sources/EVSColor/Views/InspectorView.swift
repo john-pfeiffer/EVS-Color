@@ -1,76 +1,91 @@
 import EVSColorCore
 import SwiftUI
 
-/// The column of controls on the right.
+/// The column of controls on the right: the histogram, then one of three pages.
 struct InspectorView: View {
     @EnvironmentObject private var model: AppModel
 
-    static let width: CGFloat = 348
-    /// Room kept free on the right for a scroll bar. With "always show scroll bars" the bar
-    /// takes this space itself; the fixed content width keeps controls out from under it
-    /// in either case.
-    private static let scrollBarGutter: CGFloat = 16
+    static let width = Theme.Size.inspectorWidth
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 0) {
+            VStack(spacing: Theme.Space.x3) {
                 HistogramView(model: model.viewer.histogram)
-                InputSection()
-                LightSection()
-                ColorSection()
-                WheelsSection()
-                LookSection()
-                EffectsSection()
-                MasksSection()
+                // Switching pages happens all the time while grading, so it is instant.
+                EVSSegmentedControl(
+                    selection: $model.inspectorTab,
+                    options: InspectorTab.allCases.map { (value: $0, title: $0.title) },
+                    style: .prominent,
+                    animated: false)
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 4)
-            .padding(.vertical, 10)
-            .frame(width: Self.width - Self.scrollBarGutter, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Theme.Space.x3)
+            // The top of the column is part of the window's top edge: it drags the window.
+            .background(WindowDragArea())
+            .hairline(.bottom)
+
+            EVSScrollArea {
+                Group {
+                    switch model.inspectorTab {
+                    case .grade: GradePage()
+                    case .effects: EffectsPage()
+                    case .masks: MasksPage()
+                    }
+                }
+                .frame(width: Self.width, alignment: .leading)
+            }
+            // Each page starts at its top.
+            .id(model.inspectorTab)
+            .disabled(model.selectedItem == nil)
         }
-        .disabled(model.selectedItem == nil)
-        .opacity(model.selectedItem == nil ? 0.5 : 1)
+        .frame(width: Self.width)
+        .background(Theme.Palette.background)
     }
 }
 
-/// A menu of the LUT library with "None"-style first entry and an import command.
-private struct LUTPicker: View {
+// MARK: - Grade
+
+private struct GradePage: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            InputSection()
+            LightSection()
+            ColorSection()
+            WheelsSection()
+            LookSection()
+        }
+    }
+}
+
+/// A dropdown of the LUT library, with a first entry for "no LUT" and the import commands.
+private struct LUTDropdown: View {
     @EnvironmentObject private var model: AppModel
+    let label: String
     let noneTitle: String
     let selection: String?
     let onSelect: (String?) -> Void
 
     var body: some View {
-        Menu {
-            Button(noneTitle) { onSelect(nil) }
+        EVSDropdown(title: title, label: label) {
+            var items: [EVSMenuItem] = [
+                .action(noneTitle, selected: selection == nil) { onSelect(nil) },
+            ]
             if !model.lutNames.isEmpty {
-                Divider()
-                ForEach(model.lutNames, id: \.self) { name in
-                    Button {
-                        onSelect(name)
-                    } label: {
-                        if name == selection {
-                            Label(name, systemImage: "checkmark")
-                        } else {
-                            Text(name)
-                        }
-                    }
+                items.append(.separator)
+                for name in model.lutNames {
+                    items.append(.action(name, selected: name == selection) { onSelect(name) })
                 }
             }
-            Divider()
-            Button("Import LUT…") {
+            items.append(.separator)
+            items.append(.action("Import LUT…") {
                 if let name = model.importLUTPanel().first {
                     onSelect(name)
                 }
-            }
-            Button("Show LUT Folder") {
+            })
+            items.append(.action("Show LUT Folder") {
                 model.revealLUTFolder()
-            }
-        } label: {
-            Text(title).lineLimit(1).truncationMode(.middle)
+            })
+            return items
         }
-        .controlSize(.small)
     }
 
     private var title: String {
@@ -83,20 +98,22 @@ private struct InputSection: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
+        let input = model.grade.input
         InspectorSection("Input") {
             LabeledRow("Profile") {
-                Picker("Profile", selection: model.binding(\.input.profile)) {
-                    ForEach(InputProfile.allCases) { profile in
-                        Text(profile.displayName).tag(profile)
+                EVSDropdown(title: input.profile.displayName, label: "Profile") {
+                    InputProfile.allCases.map { profile in
+                        EVSMenuItem.action(profile.displayName, selected: profile == input.profile) {
+                            model.change { $0.input.profile = profile }
+                        }
                     }
                 }
-                .labelsHidden()
-                .controlSize(.small)
             }
             LabeledRow("Conversion") {
-                LUTPicker(
-                    noneTitle: model.grade.input.profile.isLog ? "Built-in" : "None",
-                    selection: model.grade.input.conversion == .lut ? model.grade.input.conversionLUT : nil
+                LUTDropdown(
+                    label: "Conversion",
+                    noneTitle: input.profile.isLog ? "Built-in" : "None",
+                    selection: input.conversion == .lut ? input.conversionLUT : nil
                 ) { name in
                     model.change { grade in
                         if let name {
@@ -108,21 +125,25 @@ private struct InputSection: View {
                     }
                 }
             }
-            if model.grade.input.profile.isLog && model.grade.input.conversion == .builtIn {
-                LabeledRow("Gamut") {
-                    Picker("Gamut", selection: model.binding(\.input.gamut)) {
-                        ForEach(InputGamut.allCases) { gamut in
-                            Text(gamut.displayName).tag(gamut)
+            // Always in place, and simply unavailable when it does not apply, so the
+            // rows below never jump.
+            LabeledRow("Gamut") {
+                EVSDropdown(title: input.gamut.displayName, label: "Gamut") {
+                    InputGamut.allCases.map { gamut in
+                        EVSMenuItem.action(gamut.displayName, selected: gamut == input.gamut) {
+                            model.change { $0.input.gamut = gamut }
                         }
                     }
-                    .labelsHidden()
-                    .controlSize(.small)
                 }
             }
+            .disabled(!(input.profile.isLog && input.conversion == .builtIn))
             if let camera = model.selectedItem?.camera {
                 Text("Remembered for \(camera)")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(Theme.Typography.small)
+                    .foregroundStyle(Theme.Palette.textQuiet)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.top, Theme.Space.x1)
             }
         }
     }
@@ -132,9 +153,13 @@ private struct LightSection: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        InspectorSection("Light", onReset: {
+        let basic = model.grade.basic
+        let fresh = BasicSettings()
+        let modified = basic.exposure != fresh.exposure || basic.contrast != fresh.contrast
+            || basic.highlights != fresh.highlights || basic.shadows != fresh.shadows
+            || basic.whites != fresh.whites || basic.blacks != fresh.blacks
+        InspectorSection("Light", isModified: modified, onReset: {
             model.change { grade in
-                let fresh = BasicSettings()
                 grade.basic.exposure = fresh.exposure
                 grade.basic.contrast = fresh.contrast
                 grade.basic.highlights = fresh.highlights
@@ -157,7 +182,9 @@ private struct ColorSection: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        InspectorSection("Colour", onReset: {
+        let basic = model.grade.basic
+        let modified = basic.temperature != 0 || basic.tint != 0 || basic.saturation != 0 || basic.vibrance != 0
+        InspectorSection("Colour", isModified: modified, onReset: {
             model.change { grade in
                 grade.basic.temperature = 0
                 grade.basic.tint = 0
@@ -177,16 +204,17 @@ private struct WheelsSection: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        InspectorSection("Colour Wheels", onReset: {
+        InspectorSection("Colour wheels", isModified: model.grade.wheels != WheelSettings(), onReset: {
             model.change { $0.wheels = WheelSettings() }
         }) {
             HStack(alignment: .top, spacing: 0) {
                 ColorWheelControl(title: "Shadows", wheel: model.binding(\.wheels.shadows))
-                Spacer(minLength: 4)
+                Spacer(minLength: Theme.Space.x1)
                 ColorWheelControl(title: "Midtones", wheel: model.binding(\.wheels.midtones))
-                Spacer(minLength: 4)
+                Spacer(minLength: Theme.Space.x1)
                 ColorWheelControl(title: "Highlights", wheel: model.binding(\.wheels.highlights))
             }
+            .padding(.top, Theme.Space.x1)
         }
     }
 }
@@ -195,11 +223,11 @@ private struct LookSection: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        InspectorSection("Look", onReset: {
+        InspectorSection("Look", isModified: model.grade.look != LookSettings(), onReset: {
             model.change { $0.look = LookSettings() }
         }) {
             LabeledRow("LUT") {
-                LUTPicker(noneTitle: "None", selection: model.grade.look.lut) { name in
+                LUTDropdown(label: "Look LUT", noneTitle: "None", selection: model.grade.look.lut) { name in
                     model.change { $0.look.lut = name }
                 }
             }
@@ -209,80 +237,118 @@ private struct LookSection: View {
     }
 }
 
-private struct EffectsSection: View {
+// MARK: - Effects
+
+private struct EffectsPage: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        InspectorSection("Effects", onReset: {
-            model.change { grade in
-                grade.glow = GlowSettings()
-                grade.blurVignette = BlurVignetteSettings()
-                grade.vignette = VignetteSettings()
-                grade.grain = GrainSettings()
+        let grade = model.grade
+        VStack(spacing: 0) {
+            InspectorSection("Glow", isModified: grade.glow != GlowSettings(), onReset: {
+                model.change { $0.glow = GlowSettings() }
+            }) {
+                GradeSlider(title: "Amount", value: model.binding(\.glow.amount), range: 0...100)
+                GradeSlider(title: "Threshold", value: model.binding(\.glow.threshold), range: 0...100, defaultValue: 60)
+                GradeSlider(title: "Radius", value: model.binding(\.glow.radius), range: 0...100, defaultValue: 50)
             }
-        }) {
-            effectTitle("Glow")
-            GradeSlider(title: "Amount", value: model.binding(\.glow.amount), range: 0...100)
-            GradeSlider(title: "Threshold", value: model.binding(\.glow.threshold), range: 0...100, defaultValue: 60)
-            GradeSlider(title: "Radius", value: model.binding(\.glow.radius), range: 0...100, defaultValue: 50)
-
-            effectTitle("Blur Vignette")
-            GradeSlider(title: "Amount", value: model.binding(\.blurVignette.amount), range: 0...100)
-            GradeSlider(title: "Size", value: model.binding(\.blurVignette.size), range: 0...100, defaultValue: 50)
-            GradeSlider(title: "Feather", value: model.binding(\.blurVignette.feather), range: 0...100, defaultValue: 50)
-
-            effectTitle("Vignette")
-            GradeSlider(title: "Amount", value: model.binding(\.vignette.amount))
-            GradeSlider(title: "Size", value: model.binding(\.vignette.size), range: 0...100, defaultValue: 50)
-            GradeSlider(title: "Feather", value: model.binding(\.vignette.feather), range: 0...100, defaultValue: 50)
-
-            effectTitle("Grain")
-            GradeSlider(title: "Amount", value: model.binding(\.grain.amount), range: 0...100)
-            GradeSlider(title: "Size", value: model.binding(\.grain.size), range: 0...100, defaultValue: 30)
+            InspectorSection("Blur vignette", isModified: grade.blurVignette != BlurVignetteSettings(), onReset: {
+                model.change { $0.blurVignette = BlurVignetteSettings() }
+            }) {
+                GradeSlider(title: "Amount", value: model.binding(\.blurVignette.amount), range: 0...100)
+                GradeSlider(title: "Size", value: model.binding(\.blurVignette.size), range: 0...100, defaultValue: 50)
+                GradeSlider(title: "Feather", value: model.binding(\.blurVignette.feather), range: 0...100, defaultValue: 50)
+            }
+            InspectorSection("Vignette", isModified: grade.vignette != VignetteSettings(), onReset: {
+                model.change { $0.vignette = VignetteSettings() }
+            }) {
+                GradeSlider(title: "Amount", value: model.binding(\.vignette.amount))
+                GradeSlider(title: "Size", value: model.binding(\.vignette.size), range: 0...100, defaultValue: 50)
+                GradeSlider(title: "Feather", value: model.binding(\.vignette.feather), range: 0...100, defaultValue: 50)
+            }
+            InspectorSection("Grain", isModified: grade.grain != GrainSettings(), onReset: {
+                model.change { $0.grain = GrainSettings() }
+            }) {
+                GradeSlider(title: "Amount", value: model.binding(\.grain.amount), range: 0...100)
+                GradeSlider(title: "Size", value: model.binding(\.grain.size), range: 0...100, defaultValue: 30)
+            }
         }
-    }
-
-    private func effectTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.caption.weight(.semibold))
-            .padding(.top, 4)
     }
 }
 
-private struct MasksSection: View {
+// MARK: - Masks
+
+private struct MasksPage: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        InspectorSection("Masks") {
-            HStack {
-                Menu {
-                    Button("Radial") { model.addMask(.radial) }
-                    Button("Linear Gradient") { model.addMask(.linear) }
-                    Button("Luminance Range") { model.addMask(.none) }
-                } label: {
-                    Label("Add Mask", systemImage: "plus")
+        let masks = model.grade.masks
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: Theme.Space.x2) {
+                HStack(spacing: Theme.Space.x2) {
+                    Text("Masks")
+                        .font(Theme.Typography.labelStrong)
+                        .foregroundStyle(Theme.Palette.textPrimary)
+                    Text("\(masks.count) of \(GradeSettings.maxMasks)")
+                        .font(Theme.Typography.smallValue)
+                        .foregroundStyle(Theme.Palette.textQuiet)
+                    Spacer(minLength: 0)
+                    MenuAnchor(alignTrailing: true, minWidth: 180, items: { addItems }) { open in
+                        Button(action: open) {
+                            HStack(spacing: Theme.Space.x1) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("Add")
+                            }
+                        }
+                        .buttonStyle(EVSButtonStyle(kind: .secondary, size: .small, pressScale: true))
+                    }
+                    .disabled(masks.count >= GradeSettings.maxMasks)
                 }
-                .controlSize(.small)
-                .fixedSize()
-                Spacer()
-                Toggle("Show", isOn: $model.showMaskOverlay)
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-                    .help("Tint the selected mask's area red in the viewer")
+                .frame(height: Theme.Size.control)
+
+                if masks.isEmpty {
+                    Text("A mask limits an adjustment to part of the picture: a face, the sky, or only the highlights.")
+                        .font(Theme.Typography.body)
+                        .foregroundStyle(Theme.Palette.textQuiet)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(spacing: 2) {
+                        ForEach(masks) { mask in
+                            MaskRow(mask: mask, isSelected: mask.id == model.selectedMaskID)
+                        }
+                    }
+                    // The rows' rounded ends reach a little past the text column, so
+                    // their labels line up with everything else in the panel.
+                    .padding(.horizontal, -Theme.Space.x2)
+                    Toggle("Show the selected mask's area in red", isOn: $model.showMaskOverlay)
+                        .toggleStyle(EVSSwitchStyle())
+                }
             }
-            if model.grade.masks.isEmpty {
-                Text("A mask limits an adjustment to part of the picture.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(model.grade.masks) { mask in
-                MaskRow(mask: mask, isSelected: mask.id == model.selectedMaskID)
-            }
+            .padding(.horizontal, Theme.Space.x4)
+            .padding(.top, Theme.Space.x2)
+            .padding(.bottom, Theme.Space.x4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .hairline(.bottom)
+
             if let mask = model.selectedMask {
-                Divider()
                 MaskEditor(mask: mask)
+            } else if !masks.isEmpty {
+                Text("Select a mask to change it.")
+                    .font(Theme.Typography.body)
+                    .foregroundStyle(Theme.Palette.textQuiet)
+                    .padding(Theme.Space.x4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    private var addItems: [EVSMenuItem] {
+        [
+            .action("Radial") { model.addMask(.radial) },
+            .action("Linear gradient") { model.addMask(.linear) },
+            .action("Brightness range") { model.addMask(.none) },
+        ]
     }
 }
 
@@ -290,32 +356,57 @@ private struct MaskRow: View {
     @EnvironmentObject private var model: AppModel
     let mask: MaskLayer
     let isSelected: Bool
+    @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            Toggle("Enabled", isOn: model.maskBinding(mask.id, \.enabled, fallback: true))
-                .toggleStyle(.checkbox)
-                .labelsHidden()
-                .controlSize(.small)
-            Image(systemName: icon).foregroundStyle(.secondary).frame(width: 16)
-            Text(mask.name).font(.caption)
-            Spacer()
-            Button {
-                model.removeMask(mask.id)
-            } label: {
-                Image(systemName: "trash")
+        // The row's buttons keep their place and only fade in, so nothing moves.
+        let showsActions = hovering || isSelected
+        HStack(spacing: Theme.Space.x1) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(mask.enabled ? Theme.Palette.textTertiary : Theme.Palette.textDisabled)
+                .frame(width: 18)
+            Text(mask.name)
+                .font(Theme.Typography.body)
+                .foregroundStyle(mask.enabled ? Theme.Palette.textPrimary : Theme.Palette.textDisabled)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.leading, 2)
+            Spacer(minLength: Theme.Space.x1)
+            EVSIconButton(
+                systemName: mask.enabled ? "eye" : "eye.slash",
+                label: mask.enabled ? "Switch off \(mask.name)" : "Switch on \(mask.name)",
+                size: 24, glyphSize: 11,
+                tooltip: mask.enabled ? "Switch this mask off" : "Switch this mask on"
+            ) {
+                model.updateMask(mask.id) { $0.enabled.toggle() }
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("Delete this mask")
+            // A mask that is switched off always shows it.
+            .opacity(showsActions || !mask.enabled ? 1 : 0)
+            EVSIconButton(
+                systemName: "trash", label: "Delete \(mask.name)", size: 24, glyphSize: 11,
+                tooltip: "Delete this mask"
+            ) {
+                model.removeMask(mask.id)
+            }
+            .opacity(showsActions ? 1 : 0)
         }
-        .padding(.vertical, 3)
-        .padding(.horizontal, 6)
-        .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Color.accentColor.opacity(0.25) : Color.clear))
+        .padding(.leading, Theme.Space.x2)
+        .padding(.trailing, Theme.Space.x1)
+        .frame(height: 32)
+        // The buttons' radius plus the gap around them equals the row's radius.
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.menu, style: .continuous)
+                .fill(isSelected ? Theme.Palette.surface : hovering ? Theme.Palette.hover : Color.clear)
+        )
         .contentShape(Rectangle())
         .onTapGesture {
             model.selectedMaskID = isSelected ? nil : mask.id
         }
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(mask.name)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     private var icon: String {
@@ -333,39 +424,52 @@ private struct MaskEditor: View {
 
     var body: some View {
         let id = mask.id
-        VStack(alignment: .leading, spacing: 8) {
-            LabeledRow("Shape") {
-                Picker("Shape", selection: model.maskBinding(id, \.shape, fallback: .radial)) {
-                    ForEach(MaskShape.allCases) { shape in
-                        Text(shape.displayName).tag(shape)
-                    }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-            }
-            if mask.shape != .none {
-                Toggle("Invert", isOn: model.maskBinding(id, \.invert, fallback: false))
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-            }
-            if mask.shape == .radial {
+        let adjusted = mask.exposure != 0 || mask.contrast != 0 || mask.saturation != 0
+            || mask.temperature != 0 || mask.tint != 0 || mask.strength != 100
+        VStack(spacing: 0) {
+            InspectorSection("Area") {
+                EVSSegmentedControl(
+                    selection: model.maskBinding(id, \.shape, fallback: .radial),
+                    options: [
+                        (value: MaskShape.radial, title: "Radial"),
+                        (value: MaskShape.linear, title: "Linear"),
+                        (value: MaskShape.none, title: "Whole frame"),
+                    ])
+                    .padding(.bottom, Theme.Space.x1)
+                // Settings that do not apply to the shape stay in place, unavailable.
                 GradeSlider(title: "Feather", value: model.maskBinding(id, \.feather, fallback: 50), range: 0...100, defaultValue: 50)
+                    .disabled(mask.shape != .radial)
+                Toggle("Invert", isOn: model.maskBinding(id, \.invert, fallback: false))
+                    .toggleStyle(EVSSwitchStyle())
+                    .disabled(mask.shape == .none)
             }
-            Toggle("Limit to a brightness range", isOn: model.maskBinding(id, \.lumaEnabled, fallback: false))
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
-            if mask.lumaEnabled {
-                GradeSlider(title: "From", value: model.maskBinding(id, \.lumaLow, fallback: 0), range: 0...100)
-                GradeSlider(title: "To", value: model.maskBinding(id, \.lumaHigh, fallback: 100), range: 0...100, defaultValue: 100)
-                GradeSlider(title: "Softness", value: model.maskBinding(id, \.lumaSoftness, fallback: 10), range: 0...50, defaultValue: 10)
+            InspectorSection("Brightness range") {
+                Toggle("Only where this bright", isOn: model.maskBinding(id, \.lumaEnabled, fallback: false))
+                    .toggleStyle(EVSSwitchStyle())
+                Group {
+                    GradeSlider(title: "From", value: model.maskBinding(id, \.lumaLow, fallback: 0), range: 0...100)
+                    GradeSlider(title: "To", value: model.maskBinding(id, \.lumaHigh, fallback: 100), range: 0...100, defaultValue: 100)
+                    GradeSlider(title: "Softness", value: model.maskBinding(id, \.lumaSoftness, fallback: 10), range: 0...50, defaultValue: 10)
+                }
+                .disabled(!mask.lumaEnabled)
             }
-            Divider()
-            GradeSlider(title: "Exposure", value: model.maskBinding(id, \.exposure, fallback: 0), range: -4...4, decimals: 2)
-            GradeSlider(title: "Contrast", value: model.maskBinding(id, \.contrast, fallback: 0))
-            GradeSlider(title: "Saturation", value: model.maskBinding(id, \.saturation, fallback: 0))
-            GradeSlider(title: "Temperature", value: model.maskBinding(id, \.temperature, fallback: 0))
-            GradeSlider(title: "Tint", value: model.maskBinding(id, \.tint, fallback: 0))
-            GradeSlider(title: "Strength", value: model.maskBinding(id, \.strength, fallback: 100), range: 0...100, defaultValue: 100)
+            InspectorSection("Adjustment", isModified: adjusted, onReset: {
+                model.updateMask(id) { mask in
+                    mask.exposure = 0
+                    mask.contrast = 0
+                    mask.saturation = 0
+                    mask.temperature = 0
+                    mask.tint = 0
+                    mask.strength = 100
+                }
+            }) {
+                GradeSlider(title: "Exposure", value: model.maskBinding(id, \.exposure, fallback: 0), range: -4...4, decimals: 2)
+                GradeSlider(title: "Contrast", value: model.maskBinding(id, \.contrast, fallback: 0))
+                GradeSlider(title: "Saturation", value: model.maskBinding(id, \.saturation, fallback: 0))
+                GradeSlider(title: "Temperature", value: model.maskBinding(id, \.temperature, fallback: 0))
+                GradeSlider(title: "Tint", value: model.maskBinding(id, \.tint, fallback: 0))
+                GradeSlider(title: "Strength", value: model.maskBinding(id, \.strength, fallback: 100), range: 0...100, defaultValue: 100)
+            }
         }
     }
 }

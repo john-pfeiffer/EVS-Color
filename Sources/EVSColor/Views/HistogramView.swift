@@ -6,7 +6,17 @@ struct HistogramView: View {
     @ObservedObject var model: HistogramModel
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
         Canvas { context, size in
+            // Quarter marks, so a level can be read off at a glance.
+            for quarter in 1...3 {
+                let x = (size.width * CGFloat(quarter) / 4).rounded() + 0.5
+                var line = Path()
+                line.move(to: CGPoint(x: x, y: 0))
+                line.addLine(to: CGPoint(x: x, y: size.height))
+                context.stroke(line, with: .color(Color.white.opacity(0.06)), lineWidth: 1)
+            }
+
             let histogram = model.histogram
             func path(_ bins: [Float]) -> Path {
                 var p = Path()
@@ -24,13 +34,14 @@ struct HistogramView: View {
                 return p
             }
             context.blendMode = .plusLighter
-            context.fill(path(histogram.red), with: .color(Color(red: 0.85, green: 0.16, blue: 0.16).opacity(0.8)))
-            context.fill(path(histogram.green), with: .color(Color(red: 0.12, green: 0.75, blue: 0.2).opacity(0.8)))
-            context.fill(path(histogram.blue), with: .color(Color(red: 0.2, green: 0.3, blue: 0.95).opacity(0.8)))
+            context.fill(path(histogram.red), with: .color(Color(red: 0.80, green: 0.20, blue: 0.20).opacity(0.75)))
+            context.fill(path(histogram.green), with: .color(Color(red: 0.16, green: 0.68, blue: 0.24).opacity(0.75)))
+            context.fill(path(histogram.blue), with: .color(Color(red: 0.24, green: 0.34, blue: 0.90).opacity(0.75)))
         }
-        .frame(height: 64)
-        .background(Color.black.opacity(0.45))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .frame(height: 72)
+        .background(Theme.Palette.canvas)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Theme.Palette.ring, lineWidth: 1))
         .accessibilityLabel("Histogram")
     }
 }

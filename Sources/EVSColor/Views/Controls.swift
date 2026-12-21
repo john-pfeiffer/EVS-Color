@@ -1,49 +1,49 @@
 import EVSColorCore
 import SwiftUI
 
-/// A titled, collapsible block in the inspector.
+/// A titled group of controls in the inspector. Its Reset is always there, and comes
+/// alive once something in the group has been changed, so a glance down the panel shows
+/// which groups have been touched.
 struct InspectorSection<Content: View>: View {
     let title: String
+    var isModified: Bool
     var onReset: (() -> Void)?
     private let content: () -> Content
-    @AppStorage private var expanded: Bool
 
-    init(_ title: String, onReset: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Content) {
+    init(_ title: String, isModified: Bool = false, onReset: (() -> Void)? = nil,
+         @ViewBuilder content: @escaping () -> Content) {
         self.title = title
+        self.isModified = isModified
         self.onReset = onReset
         self.content = content
-        _expanded = AppStorage(wrappedValue: true, "section." + title)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Button {
-                    expanded.toggle()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .rotationEffect(.degrees(expanded ? 90 : 0))
-                        Text(title).font(.subheadline.weight(.semibold))
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                if let onReset, expanded {
+        VStack(alignment: .leading, spacing: Theme.Space.x1) {
+            HStack(spacing: Theme.Space.x2) {
+                Text(title)
+                    .font(Theme.Typography.labelStrong)
+                    .foregroundStyle(Theme.Palette.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if let onReset {
                     Button("Reset", action: onReset)
-                        .buttonStyle(.plain)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .buttonStyle(EVSButtonStyle(kind: .quiet, size: .small))
+                        .disabled(!isModified)
+                        .accessibilityLabel("Reset \(title)")
+                        // The button's own padding would set its word in from the
+                        // column of values below; this lines the word up with them.
+                        .padding(.trailing, -8)
                 }
             }
-            if expanded {
-                content()
-            }
+            .frame(height: Theme.Size.control)
+            content()
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+        .padding(.horizontal, Theme.Space.x4)
+        .padding(.top, Theme.Space.x2)
+        .padding(.bottom, Theme.Space.x4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hairline(.bottom)
     }
 }
 
@@ -51,6 +51,7 @@ struct InspectorSection<Content: View>: View {
 struct LabeledRow<Content: View>: View {
     let title: String
     private let content: () -> Content
+    @Environment(\.isEnabled) private var isEnabled
 
     init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
         self.title = title
@@ -58,21 +59,24 @@ struct LabeledRow<Content: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Theme.Space.x2) {
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 76, alignment: .leading)
+                .font(Theme.Typography.body)
+                .foregroundStyle(isEnabled ? Theme.Palette.textSecondary : Theme.Palette.textDisabled)
+                .lineLimit(1)
+                .frame(width: Theme.Size.rowLabel, alignment: .leading)
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(minHeight: Theme.Size.control)
     }
 }
 
-/// One adjustment: name, slider and value. Double-click the name or value to reset it.
+/// One adjustment: name, slider and value. Double-click any of the three to reset it.
 /// A whole drag is recorded as a single undo step.
 struct GradeSlider: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.isEnabled) private var isEnabled
     let title: String
     @Binding var value: Double
     var range: ClosedRange<Double> = -100...100
@@ -80,29 +84,48 @@ struct GradeSlider: View {
     var decimals = 0
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Theme.Space.x2) {
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 76, alignment: .leading)
+                .font(Theme.Typography.body)
+                .foregroundStyle(isEnabled ? Theme.Palette.textSecondary : Theme.Palette.textDisabled)
+                .lineLimit(1)
+                .frame(width: Theme.Size.rowLabel, alignment: .leading)
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) { value = defaultValue }
-            Slider(value: $value, in: range) { editing in
-                if editing {
-                    model.beginInteraction()
-                } else {
-                    model.endInteraction()
-                }
-            }
-            .controlSize(.small)
+                .onTapGesture(count: 2, perform: reset)
+            EVSSlider(
+                value: $value,
+                range: range,
+                // A setting that goes both ways fills from its neutral point.
+                origin: range.lowerBound < 0 && range.upperBound > 0 ? 0 : nil,
+                accessibilityLabel: title,
+                onEditingChanged: { editing in
+                    if editing {
+                        model.beginInteraction()
+                    } else {
+                        model.endInteraction()
+                    }
+                },
+                onReset: reset)
             Text(formatted)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(value == defaultValue ? .secondary : .primary)
-                .frame(width: 40, alignment: .trailing)
+                .font(Theme.Typography.value)
+                .foregroundStyle(valueColor)
+                .lineLimit(1)
+                .frame(width: Theme.Size.rowValue, alignment: .trailing)
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) { value = defaultValue }
+                .onTapGesture(count: 2, perform: reset)
         }
-        .help("Double-click the name to reset")
+        .frame(height: Theme.Size.row)
+    }
+
+    private func reset() {
+        value = defaultValue
+    }
+
+    private var valueColor: Color {
+        if !isEnabled {
+            return Theme.Palette.textDisabled
+        }
+        return value == defaultValue ? Theme.Palette.textQuiet : Theme.Palette.textPrimary
     }
 
     private var formatted: String {
@@ -112,15 +135,17 @@ struct GradeSlider: View {
     }
 }
 
-/// A colour wheel: drag the puck towards a colour to tint, double-click to centre it.
-/// The slider underneath is the brightness of that tonal range.
+/// A colour wheel: drag the puck towards a colour to tint that tonal range, double-click
+/// to centre it. The slider underneath is the brightness of the range.
 struct ColorWheelControl: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.isEnabled) private var isEnabled
     let title: String
     @Binding var wheel: ColorWheel
     @State private var dragStart: ColorWheel?
+    @State private var hovering = false
 
-    private let size: CGFloat = 86
+    static let size: CGFloat = 88
 
     private static let hueColors: [Color] = stride(from: 0.0, through: 1.0, by: 1.0 / 12.0).map {
         // SwiftUI's angles run clockwise on screen; hue runs counter-clockwise on the wheel.
@@ -128,22 +153,40 @@ struct ColorWheelControl: View {
     }
 
     var body: some View {
-        VStack(spacing: 5) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+        let size = Self.size
+        let dragging = dragStart != nil
+        let puck = CGSize(width: CGFloat(wheel.x) * size / 2, height: CGFloat(-wheel.y) * size / 2)
+        VStack(spacing: Theme.Space.x1) {
+            Text(title)
+                .font(Theme.Typography.small)
+                .foregroundStyle(isEnabled ? Theme.Palette.textTertiary : Theme.Palette.textDisabled)
             ZStack {
-                Circle().fill(AngularGradient(gradient: Gradient(colors: Self.hueColors), center: .center))
-                Circle().fill(RadialGradient(
-                    colors: [Color(white: 0.45), Color(white: 0.45).opacity(0)],
-                    center: .center, startRadius: 0, endRadius: size / 2))
-                Circle().strokeBorder(Color.black.opacity(0.5), lineWidth: 1)
+                // Colour only towards the rim: the middle, where the puck rests, is neutral.
                 Circle()
-                    .fill(Color.white)
+                    .fill(AngularGradient(gradient: Gradient(colors: Self.hueColors), center: .center))
+                    .opacity(isEnabled ? 0.8 : 0.15)
+                Circle()
+                    .fill(RadialGradient(
+                        colors: [Theme.Palette.surface, Theme.Palette.surface.opacity(0.9), Theme.Palette.surface.opacity(0)],
+                        center: .center, startRadius: 0, endRadius: size / 2))
+                Circle()
+                    .strokeBorder(hovering || dragging ? Theme.Palette.ringStrong : Theme.Palette.ring, lineWidth: 1)
+                Circle()
+                    .fill(Theme.Palette.textDisabled)
+                    .frame(width: 3, height: 3)
+                Circle()
+                    .fill(Color.white.opacity(dragging ? 0.18 : hovering && isEnabled ? 0.10 : 0))
+                    .frame(width: 22, height: 22)
+                    .offset(puck)
+                Circle()
+                    .fill(isEnabled ? Theme.Palette.active : Theme.Palette.textDisabled)
                     .frame(width: 10, height: 10)
-                    .overlay(Circle().stroke(Color.black.opacity(0.8), lineWidth: 1))
-                    .offset(x: CGFloat(wheel.x) * size / 2, y: CGFloat(-wheel.y) * size / 2)
+                    .shadow(color: Color.black.opacity(0.5), radius: 1.5, x: 0, y: 1)
+                    .offset(puck)
             }
             .frame(width: size, height: size)
             .contentShape(Circle())
+            .onHover { hovering = $0 }
             .gesture(
                 DragGesture(minimumDistance: 1)
                     .onChanged { drag in
@@ -170,16 +213,26 @@ struct ColorWheelControl: View {
             .simultaneousGesture(TapGesture(count: 2).onEnded {
                 wheel = ColorWheel(x: 0, y: 0, level: wheel.level)
             })
-            Slider(value: $wheel.level, in: -100...100) { editing in
-                if editing {
-                    model.beginInteraction()
-                } else {
-                    model.endInteraction()
-                }
-            }
-            .controlSize(.mini)
-            .frame(width: size)
-            .help("Brightness of this range. Double-click the wheel to remove its tint.")
+            .accessibilityElement()
+            .accessibilityLabel("\(title) tint")
+            .accessibilityValue(wheel.x == 0 && wheel.y == 0 ? "None" : "Set")
+            EVSSlider(
+                value: $wheel.level,
+                range: -100...100,
+                origin: 0,
+                compact: true,
+                accessibilityLabel: "\(title) brightness",
+                onEditingChanged: { editing in
+                    if editing {
+                        model.beginInteraction()
+                    } else {
+                        model.endInteraction()
+                    }
+                },
+                onReset: {
+                    wheel.level = 0
+                })
+                .frame(width: size)
         }
     }
 }

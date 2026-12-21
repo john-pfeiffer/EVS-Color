@@ -1,3 +1,4 @@
+import EVSColorCore
 import SwiftUI
 
 /// Every part of the design system in every state. Open it with the launch argument
@@ -263,6 +264,8 @@ private struct GalleryControls: View {
     @State private var codec = 1
     @State private var switchA = false
     @State private var switchB = true
+    @State private var wheelA = ColorWheel()
+    @State private var wheelB = ColorWheel(x: 0.35, y: 0.25, level: 20)
 
     private let rowWidth: CGFloat = 308
 
@@ -338,6 +341,14 @@ private struct GalleryControls: View {
                 }
                 GallerySection(title: "Text field") {
                     TextFieldSample()
+                }
+                GallerySection(title: "Colour wheel") {
+                    HStack(alignment: .top, spacing: Theme.Space.x6) {
+                        ColorWheelControl(title: "Live", wheel: $wheelA)
+                        ColorWheelControl(title: "Tinted", wheel: $wheelB)
+                        ColorWheelControl(title: "Disabled", wheel: .constant(ColorWheel()))
+                            .disabled(true)
+                    }
                 }
             }
         }
