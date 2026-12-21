@@ -51,14 +51,37 @@ final class KeyboardFocus {
     }
 }
 
+private struct RevealKey: EnvironmentKey {
+    static let defaultValue: ((UUID) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Scrolls the scroll area around a control until the control is in view. Set by
+    /// `EVSScrollArea`; nil outside one.
+    var revealInScrollArea: ((UUID) -> Void)? {
+        get { self[RevealKey.self] }
+        set { self[RevealKey.self] = newValue }
+    }
+}
+
 private struct KeyboardFocusReport: ViewModifier {
     let isFocused: Bool
     @State private var id = UUID()
+    @Environment(\.revealInScrollArea) private var reveal
 
     func body(content: Content) -> some View {
         content
+            // What gets scrolled into view when Tab lands here is the control with some
+            // room around it, so it does not end up flush against the edge. The two
+            // paddings cancel out for layout.
+            .padding(Theme.Space.x3)
+            .id(id)
+            .padding(-Theme.Space.x3)
             .onChange(of: isFocused, initial: true) { _, now in
                 KeyboardFocus.shared.set(id, focused: now)
+                if now {
+                    reveal?(id)
+                }
             }
             .onDisappear {
                 KeyboardFocus.shared.set(id, focused: false)

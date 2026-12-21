@@ -390,7 +390,7 @@ quit_app
 seed movie "$VIDEO_GRADE"
 launch -inspectorTab grade
 press "$KEY_EXPORT" 2
-for i in $(seq 1 9); do
+for i in $(seq 1 13); do
   press "$KEY_TAB" 0.3
   capture_small "k-dialog-$(printf %02d "$i")"
 done

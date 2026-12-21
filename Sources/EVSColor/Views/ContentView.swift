@@ -114,16 +114,18 @@ private struct TopBar: View {
                 .foregroundStyle(Theme.Palette.textQuiet)
                 .frame(width: 44, alignment: .trailing)
             HStack(spacing: Theme.Space.x1) {
+                // Each button takes the style itself, so each tracks its own focus.
                 Button("Fit") {
                     viewer.zoomToFit()
                 }
+                .evsButtonStyle(EVSButtonStyle(kind: .quiet, size: .small))
                 .evsTooltip("Fit the picture in the window  ⌘0")
                 Button("100%") {
                     viewer.zoomToActualSize()
                 }
+                .evsButtonStyle(EVSButtonStyle(kind: .quiet, size: .small))
                 .evsTooltip("One image pixel per screen pixel  ⌘1")
             }
-            .evsButtonStyle(EVSButtonStyle(kind: .quiet, size: .small))
             .disabled(!viewer.layout.hasImage)
 
             EVSIconButton(

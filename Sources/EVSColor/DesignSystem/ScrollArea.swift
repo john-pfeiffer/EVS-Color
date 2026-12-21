@@ -34,7 +34,8 @@ final class ScrollTracker: ObservableObject {
 }
 
 /// A scroll view without the system scroll bar. While the content is longer than the
-/// view, a thin marker shows the position during scrolling and fades afterwards.
+/// view, a thin marker shows the position during scrolling and fades afterwards. A
+/// control that takes keyboard focus outside the visible part is scrolled into view.
 struct EVSScrollArea<Content: View>: View {
     var axis: Axis = .vertical
     @ViewBuilder let content: () -> Content
@@ -44,23 +45,28 @@ struct EVSScrollArea<Content: View>: View {
     @State private var space = UUID()
 
     var body: some View {
-        ScrollView(axis == .vertical ? .vertical : .horizontal) {
-            content()
-                .background(
-                    GeometryReader { proxy in
-                        let frame = proxy.frame(in: .named(space))
-                        Color.clear
-                            .onChange(of: frame, initial: true) { _, frame in
-                                tracker.update(
-                                    offset: axis == .vertical ? -frame.minY : -frame.minX,
-                                    contentLength: axis == .vertical ? frame.height : frame.width)
-                            }
-                    }
-                )
+        ScrollViewReader { reader in
+            ScrollView(axis == .vertical ? .vertical : .horizontal) {
+                content()
+                    .background(
+                        GeometryReader { proxy in
+                            let frame = proxy.frame(in: .named(space))
+                            Color.clear
+                                .onChange(of: frame, initial: true) { _, frame in
+                                    tracker.update(
+                                        offset: axis == .vertical ? -frame.minY : -frame.minX,
+                                        contentLength: axis == .vertical ? frame.height : frame.width)
+                                }
+                        }
+                    )
+            }
+            // `.never`, not `.hidden`: with a mouse attached macOS otherwise keeps its
+            // own scroll bar, which also takes its width out of the content.
+            .scrollIndicators(.never)
+            .environment(\.revealInScrollArea, { (id: UUID) in
+                reader.scrollTo(id)
+            })
         }
-        // `.never`, not `.hidden`: with a mouse attached macOS otherwise keeps its own
-        // scroll bar, which also takes its width out of the content.
-        .scrollIndicators(.never)
         .coordinateSpace(name: space)
         .overlay(ScrollMarker(tracker: tracker, axis: axis))
         .onAppear {
