@@ -365,6 +365,64 @@ final class RendererTests: XCTestCase {
         XCTAssertGreaterThan(pixel(wide, w, w / 2 + 50, h / 2).x, pixel(glow, w, w / 2 + 50, h / 2).x)
     }
 
+    /// Reads one channel of every mip level after `generateMipmaps`, to prove the GPU
+    /// fills the whole pyramid (the blur and glow effects sample deep levels).
+    func testGeneratedMipmapsReachEveryLevel() throws {
+        let r = try makeRenderer()
+        let w = 96, h = 54
+        let src = try r.makeSourceTexture(width: w, height: h, rgba: solidPixels(width: w, height: h, Vec3(repeating: 0.5)))
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: true)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .private
+        let pyramid = try XCTUnwrap(r.device.makeTexture(descriptor: d))
+        var options = FrameOptions(settings: GradeSettings())
+        options.ditherAmplitude = 0
+        let cb = try XCTUnwrap(r.commandQueue.makeCommandBuffer())
+        try r.encode(commandBuffer: cb, source: FrameSource(pixels: .rgb(src), storedWidth: w, storedHeight: h),
+                     options: options, view: .identity, target: pyramid)
+        let blit = try XCTUnwrap(cb.makeBlitCommandEncoder())
+        blit.generateMipmaps(for: pyramid)
+        var copies: [MTLTexture] = []
+        for level in 0..<pyramid.mipmapLevelCount {
+            let lw = max(w >> level, 1), lh = max(h >> level, 1)
+            let copy = try r.makeOutputTexture(width: lw, height: lh)
+            blit.copy(from: pyramid, sourceSlice: 0, sourceLevel: level, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                      sourceSize: MTLSize(width: lw, height: lh, depth: 1),
+                      to: copy, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+            copies.append(copy)
+        }
+        blit.endEncoding()
+        cb.commit()
+        cb.waitUntilCompleted()
+        let values = copies.map { Renderer.readPixels($0)[0] }
+        XCTAssertEqual(values.count, 7)
+        for (level, v) in values.enumerated() {
+            XCTAssertEqual(v, 0.5, accuracy: 0.01, "mip level \(level); all levels: \(values)")
+        }
+    }
+
+    /// On a flat picture every level of the highlight pyramid holds the same value, so
+    /// the glow must not depend on its radius. A pyramid with empty levels fails this.
+    func testGlowOnFlatPictureIsIndependentOfRadius() throws {
+        let r = try makeRenderer()
+        let w = 192, h = 108
+        let grey = solidPixels(width: w, height: h, Vec3(repeating: 0.8))
+        var results: [Float] = []
+        for radius in [0.0, 40.0, 100.0] {
+            let out = try render(r, grey, w, h) {
+                $0.settings.glow.amount = 50
+                $0.settings.glow.threshold = 20
+                $0.settings.glow.radius = radius
+            }
+            results.append(pixel(out, w, w / 2, h / 2).x)
+        }
+        // Screen of 0.8 with 0.5 × 0.8 of glow.
+        let expected: Float = 1 - (1 - 0.8) * (1 - 0.4)
+        for v in results {
+            XCTAssertEqual(v, expected, accuracy: 0.01, "glow at radii 0/40/100: \(results)")
+        }
+    }
+
     func testBlurVignette() throws {
         let r = try makeRenderer()
         let w = 256, h = 144
