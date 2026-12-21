@@ -60,6 +60,7 @@ private struct GradePage: View {
 /// A dropdown of the LUT library, with a first entry for "no LUT" and the import commands.
 private struct LUTDropdown: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
     let label: String
     let noneTitle: String
     let selection: String?
@@ -97,6 +98,7 @@ private struct LUTDropdown: View {
 
 private struct InputSection: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
 
     var body: some View {
         let input = model.grade.input
@@ -152,6 +154,7 @@ private struct InputSection: View {
 
 private struct LightSection: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
 
     var body: some View {
         let basic = model.grade.basic
@@ -181,6 +184,7 @@ private struct LightSection: View {
 
 private struct ColorSection: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
 
     var body: some View {
         let basic = model.grade.basic
@@ -203,6 +207,7 @@ private struct ColorSection: View {
 
 private struct WheelsSection: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
 
     var body: some View {
         InspectorSection("Colour wheels", isModified: model.grade.wheels != WheelSettings(), onReset: {
@@ -222,6 +227,7 @@ private struct WheelsSection: View {
 
 private struct LookSection: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
 
     var body: some View {
         InspectorSection("Look", isModified: model.grade.look != LookSettings(), onReset: {
@@ -242,6 +248,7 @@ private struct LookSection: View {
 
 private struct EffectsPage: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
 
     var body: some View {
         let grade = model.grade
@@ -281,6 +288,7 @@ private struct EffectsPage: View {
 
 private struct MasksPage: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
 
     var body: some View {
         let masks = model.grade.masks
@@ -355,6 +363,7 @@ private struct MasksPage: View {
 
 private struct MaskRow: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
     let mask: MaskLayer
     let isSelected: Bool
     @Environment(\.isBehindModal) private var behindModal
@@ -436,6 +445,7 @@ private struct MaskRow: View {
 
 private struct MaskEditor: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
     let mask: MaskLayer
 
     var body: some View {

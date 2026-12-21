@@ -46,7 +46,11 @@ struct ContentView: View {
                 }
                 MediaStrip()
             }
-            .onHover { bottomReveal.pointer(overPanel: $0) }
+            .onHover { over in
+                if focus {
+                    bottomReveal.pointer(overPanel: over)
+                }
+            }
             .padding(.trailing, inspectorShown ? InspectorView.width : 0)
             .animation(inspectorShown ? Theme.Motion.enter : Theme.Motion.exit, value: inspectorShown)
             .frame(maxHeight: .infinity, alignment: .bottom)
@@ -54,7 +58,11 @@ struct ContentView: View {
 
             InspectorView()
                 .hairline(.leading)
-                .onHover { inspectorReveal.pointer(overPanel: $0) }
+                .onHover { over in
+                    if focus {
+                        inspectorReveal.pointer(overPanel: over)
+                    }
+                }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .edgePanel(shown: inspectorShown, edge: .trailing, distance: InspectorView.width)
 

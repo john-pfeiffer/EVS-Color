@@ -6,6 +6,7 @@ import SwiftUI
 /// keep working.
 struct MaskOverlayView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
     @ObservedObject var viewer: ViewerController
 
     var body: some View {

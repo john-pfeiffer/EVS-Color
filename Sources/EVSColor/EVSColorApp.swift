@@ -39,6 +39,7 @@ struct EVSColorApp: App {
         Window("EVS Color", id: "main") {
             RootView()
                 .environmentObject(model)
+                .environmentObject(model.gradeChanges)
                 .preferredColorScheme(.dark)
         }
         .windowStyle(.hiddenTitleBar)

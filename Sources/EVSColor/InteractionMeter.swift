@@ -22,7 +22,18 @@ final class InteractionMeter {
     private var changes = 0
     private var began: CFTimeInterval = 0
 
+    private var sawFirstPicture = false
+
     var isRunning: Bool { observer != nil }
+
+    /// A picture reached the screen. The first time, notes how long that took from launch.
+    func notePicture() {
+        guard !sawFirstPicture else { return }
+        sawFirstPicture = true
+        guard let launched = NSRunningApplication.current.launchDate else { return }
+        let milliseconds = Date().timeIntervalSince(launched) * 1000
+        log.debug("first picture \(milliseconds, format: .fixed(precision: 0)) ms after launch")
+    }
 
     func begin() {
         guard observer == nil else { return }

@@ -294,6 +294,9 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         let finished = CACurrentMediaTime()
         InteractionMeter.shared.noteFrame(preparing: finished - now, waited: settingsChangedAt.map { finished - $0 })
         settingsChangedAt = nil
+        if hasImage {
+            InteractionMeter.shared.notePicture()
+        }
     }
 
     private func fitScale() -> Double {

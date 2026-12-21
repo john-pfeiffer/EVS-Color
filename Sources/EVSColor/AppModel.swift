@@ -72,6 +72,11 @@ private struct SessionState: Codable {
     var selectedMask: UUID?
 }
 
+/// Announces changes to the grade. Only the views that show the grade listen to it, so
+/// while a slider is dragged the rest of the window, and the menu bar, are not worked
+/// out again on every step.
+final class GradeChanges: ObservableObject {}
+
 /// Everything the windows show: the media list, the selected file's grade, the LUT
 /// library and presets. It also keeps those on disk between launches.
 @MainActor
@@ -83,13 +88,20 @@ final class AppModel: ObservableObject {
     @Published private(set) var isLoading = false
 
     /// The grade of the selected file. Every change is pushed straight to the viewer.
-    @Published var grade = GradeSettings() {
+    /// It is announced through `gradeChanges` rather than to everything that watches
+    /// the model: a view that shows any part of the grade must listen to that.
+    var grade = GradeSettings() {
+        willSet {
+            gradeChanges.objectWillChange.send()
+        }
         didSet {
             if grade != oldValue {
                 gradeDidChange(from: oldValue)
             }
         }
     }
+
+    let gradeChanges = GradeChanges()
 
     @Published var selectedMaskID: UUID? {
         didSet {

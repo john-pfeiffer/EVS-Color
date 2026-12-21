@@ -449,7 +449,13 @@ quit_app
 # ---- Focus mode: full screen shows the picture alone, and the panels come in from the
 # right and bottom edges of the screen. In full screen the window starts at the screen's
 # top-left corner.
-KEY_FULLSCREEN='tell application "System Events" to keystroke "f" using {control down, command down}'
+# The same switch the green window button throws. (The keyboard shortcut for it differs
+# between macOS versions.)
+enter_full_screen() {
+  osascript -e 'tell application "System Events" to tell (first process whose name is "EVSColor") to set value of attribute "AXFullScreen" of window 1 to true' \
+    || echo "note: could not enter full screen"
+  sleep "${1:-4}"
+}
 KEY_FOCUS='tell application "System Events" to keystroke "f" using {command down, shift down}'
 defaults delete com.evs.color focusHintsShown 2>/dev/null
 defaults delete com.evs.color hidesPanelsInFullScreen 2>/dev/null
@@ -462,7 +468,7 @@ full_screen_frame() {
 }
 seed photo "$PHOTO_GRADE"
 launch -inspectorTab grade
-press "$KEY_FULLSCREEN" 4
+enter_full_screen 4
 full_screen_frame
 pointer move 400 300
 capture f1-focus
@@ -500,7 +506,7 @@ screencapture -x -v -V 13 "$OUT/motion-focus.mov" &
 RECORDER=$!
 ( sleep 24; kill "$RECORDER" 2>/dev/null ) &
 sleep 1.5
-press "$KEY_FULLSCREEN" 3
+enter_full_screen 3
 full_screen_frame
 POINTER_PAUSE=0 pointer move $(( CUR_W - 1 )) 400
 sleep 1.3
@@ -514,6 +520,36 @@ press "$KEY_ESCAPE" 2
 wait "$RECORDER" || echo "note: the screen recording did not finish cleanly"
 ls -la "$OUT/motion-focus.mov" 2>/dev/null || echo "note: no screen recording was written"
 quit_app
+
+# ---- Reduce Motion, best effort: a menu, a dialog and a focus-mode panel recorded with
+# the system setting on. The setting lives in a protected domain, so it may be refused.
+if defaults write com.apple.universalaccess reduceMotion -bool true 2>/dev/null; then
+  sleep 1
+  seed photo "$PHOTO_GRADE"
+  launch -inspectorTab grade
+  screencapture -x -v -V 13 "$OUT/motion-reduced.mov" &
+  RECORDER=$!
+  ( sleep 24; kill "$RECORDER" 2>/dev/null ) &
+  sleep 1.5
+  POINTER_PAUSE=0 pointer click "$PRESETS_X" "$BAR_Y"
+  sleep 1
+  press "$KEY_ESCAPE" 1
+  press "$KEY_EXPORT" 1.2
+  press "$KEY_ESCAPE" 1
+  enter_full_screen 3
+  full_screen_frame
+  POINTER_PAUSE=0 pointer move $(( CUR_W - 1 )) 400
+  sleep 1.3
+  POINTER_PAUSE=0 pointer move 400 300
+  sleep 1.6
+  press "$KEY_ESCAPE" 2
+  wait "$RECORDER" || echo "note: the screen recording did not finish cleanly"
+  quit_app
+  defaults write com.apple.universalaccess reduceMotion -bool false
+  echo "::notice title=Reduce Motion::recorded with the system setting on (it read back as $(defaults read com.apple.universalaccess reduceMotion 2>/dev/null) afterwards)"
+else
+  echo "::notice title=Reduce Motion::not checked: the runner refused the system setting"
+fi
 
 # ---- Nothing open.
 python3 - "$SUPPORT" <<'PY'
@@ -531,6 +567,9 @@ grep -o 'drag: .*' "$OUT/window.log" | while read -r line; do
     "drag: "[0-9][0-9]*) echo "::notice title=Speed of a drag::$line" ;;
   esac
 done
+grep -o 'first picture [0-9]* ms' "$OUT/window.log" | awk '
+  { n += 1; s += $3; if (min == "" || $3 < min) min = $3; if ($3 > max) max = $3 }
+  END { if (n) printf "::notice title=Launch to first picture::%d launches: fastest %d ms, mean %d ms, slowest %d ms\n", n, min, s / n, max }'
 echo "::notice title=Window buttons::the window was set up $(grep -c 'window chrome attached' "$OUT/window.log") times; macOS moved its buttons and the app put them back $(grep -c 'window buttons put back' "$OUT/window.log") times"
 
 ls -la "$OUT"
