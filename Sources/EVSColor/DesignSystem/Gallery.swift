@@ -43,7 +43,7 @@ struct GalleryView: View {
                 .padding(.leading, Theme.Space.x1)
             Spacer(minLength: Theme.Space.x4)
             EVSIconButton(systemName: "circle.lefthalf.filled", label: "Show original", tooltip: "Show original  \\") {}
-            MenuAnchor(alignTrailing: true, minWidth: 200, items: { GalleryOverlays.menuItems }) { open in
+            MenuAnchor(alignTrailing: true, minWidth: 200, items: { GalleryOverlays.menuItems }) { open, isOpen in
                 Button(action: open) {
                     HStack(spacing: Theme.Space.x1) {
                         Text("Presets")
@@ -52,7 +52,7 @@ struct GalleryView: View {
                             .foregroundStyle(Theme.Palette.textQuiet)
                     }
                 }
-                .evsButtonStyle(EVSButtonStyle(kind: .quiet))
+                .evsButtonStyle(EVSButtonStyle(kind: .quiet, isOpen: isOpen))
             }
             Button("Export") {}
                 .evsButtonStyle(EVSButtonStyle(kind: .primary, pressScale: true))

@@ -134,7 +134,7 @@ private struct TopBar: View {
             }
             .disabled(item == nil)
 
-            MenuAnchor(alignTrailing: true, minWidth: 220, items: { presetItems }) { open in
+            MenuAnchor(alignTrailing: true, minWidth: 220, items: { presetItems }) { open, isOpen in
                 Button(action: open) {
                     HStack(spacing: Theme.Space.x1) {
                         Text("Presets")
@@ -143,7 +143,7 @@ private struct TopBar: View {
                             .foregroundStyle(item == nil ? Theme.Palette.textDisabled : Theme.Palette.textQuiet)
                     }
                 }
-                .evsButtonStyle(EVSButtonStyle(kind: .quiet))
+                .evsButtonStyle(EVSButtonStyle(kind: .quiet, isOpen: isOpen))
             }
             .disabled(item == nil)
 

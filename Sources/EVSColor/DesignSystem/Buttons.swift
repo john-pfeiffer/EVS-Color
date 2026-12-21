@@ -48,6 +48,8 @@ struct EVSButtonStyle: ButtonStyle {
     var fullWidth = false
     /// Keeps a button whose title changes from changing size.
     var minWidth: CGFloat?
+    /// True while the menu this button opened is up: it stays filled as if held.
+    var isOpen = false
 
     func makeBody(configuration: Configuration) -> some View {
         EVSButtonBody(configuration: configuration, style: self)
@@ -79,7 +81,7 @@ private struct EVSButtonBody: View {
             .padding(.horizontal, style.size.padding)
             .frame(minWidth: style.minWidth, maxWidth: style.fullWidth ? .infinity : nil)
             .frame(height: style.size.height)
-            .background(shape.fill(fill(hovered: hovered, pressed: pressed)))
+            .background(shape.fill(fill(hovered: hovered, pressed: pressed || (responds && style.isOpen))))
             .overlay {
                 if focused {
                     FocusRing(shape: shape)

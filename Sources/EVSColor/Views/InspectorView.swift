@@ -294,7 +294,7 @@ private struct MasksPage: View {
                         .font(Theme.Typography.smallValue)
                         .foregroundStyle(Theme.Palette.textQuiet)
                     Spacer(minLength: 0)
-                    MenuAnchor(alignTrailing: true, minWidth: 180, items: { addItems }) { open in
+                    MenuAnchor(alignTrailing: true, minWidth: 180, items: { addItems }) { open, isOpen in
                         Button(action: open) {
                             HStack(spacing: Theme.Space.x1) {
                                 Image(systemName: "plus")
@@ -302,7 +302,7 @@ private struct MasksPage: View {
                                 Text("Add")
                             }
                         }
-                        .evsButtonStyle(EVSButtonStyle(kind: .secondary, size: .small, pressScale: true))
+                        .evsButtonStyle(EVSButtonStyle(kind: .secondary, size: .small, pressScale: true, isOpen: isOpen))
                     }
                     .disabled(masks.count >= GradeSettings.maxMasks)
                 }

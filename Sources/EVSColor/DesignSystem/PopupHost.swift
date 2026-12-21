@@ -50,6 +50,8 @@ final class PopupCenter: ObservableObject {
 
     struct Menu: Identifiable {
         let id = UUID()
+        /// The control that opened it, which stays highlighted while the menu is up.
+        var owner: UUID?
         var anchor: CGRect
         var items: [EVSMenuItem]
         var minWidth: CGFloat
@@ -85,10 +87,12 @@ final class PopupCenter: ObservableObject {
     // MARK: Menus
 
     /// Opens a menu beside `anchor` (a frame in window coordinates, top-left origin).
-    func presentMenu(anchor: CGRect, items: [EVSMenuItem], minWidth: CGFloat = 0, alignTrailing: Bool = false) {
+    func presentMenu(
+        owner: UUID? = nil, anchor: CGRect, items: [EVSMenuItem], minWidth: CGFloat = 0, alignTrailing: Bool = false
+    ) {
         hideTip()
         highlighted = nil
-        menu = Menu(anchor: anchor, items: items, minWidth: minWidth, alignTrailing: alignTrailing)
+        menu = Menu(owner: owner, anchor: anchor, items: items, minWidth: minWidth, alignTrailing: alignTrailing)
         if keyMonitor == nil {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, self.handleKey(event) else { return event }
@@ -467,18 +471,22 @@ extension View {
     }
 }
 
-/// Gives a control an `open` action that shows a menu anchored to the control.
+/// Gives a control an `open` action that shows a menu anchored to the control, and
+/// tells it while that menu is up, so it can stay highlighted.
 struct MenuAnchor<Content: View>: View {
     var alignTrailing = false
     var minWidth: CGFloat = 0
     let items: () -> [EVSMenuItem]
-    @ViewBuilder let content: (_ open: @escaping () -> Void) -> Content
+    @ViewBuilder let content: (_ open: @escaping () -> Void, _ isOpen: Bool) -> Content
+    @ObservedObject private var center = PopupCenter.shared
     @State private var anchor = AnchorBox()
+    @State private var owner = UUID()
 
     var body: some View {
-        content {
-            PopupCenter.shared.presentMenu(anchor: anchor.frame, items: items(), minWidth: minWidth, alignTrailing: alignTrailing)
-        }
+        content({
+            center.presentMenu(
+                owner: owner, anchor: anchor.frame, items: items(), minWidth: minWidth, alignTrailing: alignTrailing)
+        }, center.menu?.owner == owner)
         .background(AnchorReader(box: anchor))
     }
 }
@@ -490,7 +498,7 @@ struct EVSDropdown: View {
     let items: () -> [EVSMenuItem]
 
     var body: some View {
-        MenuAnchor(items: items) { open in
+        MenuAnchor(items: items) { open, isOpen in
             Button(action: open) {
                 HStack(spacing: 0) {
                     Text(title)
@@ -502,7 +510,7 @@ struct EVSDropdown: View {
                         .foregroundStyle(Theme.Palette.textQuiet)
                 }
             }
-            .evsButtonStyle(EVSFieldButtonStyle())
+            .evsButtonStyle(EVSFieldButtonStyle(isOpen: isOpen))
             .accessibilityLabel(label.isEmpty ? title : "\(label), \(title)")
         }
     }

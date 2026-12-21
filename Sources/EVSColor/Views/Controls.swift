@@ -136,14 +136,17 @@ struct GradeSlider: View {
 }
 
 /// A colour wheel: drag the puck towards a colour to tint that tonal range, double-click
-/// to centre it. The slider underneath is the brightness of the range.
+/// to centre it. With keyboard focus the arrow keys move the puck. The slider underneath
+/// is the brightness of the range.
 struct ColorWheelControl: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isBehindModal) private var behindModal
     let title: String
     @Binding var wheel: ColorWheel
     @State private var dragStart: ColorWheel?
     @State private var hovering = false
+    @FocusState private var keyboardFocused: Bool
 
     static let size: CGFloat = 88
 
@@ -185,6 +188,11 @@ struct ColorWheelControl: View {
                     .offset(puck)
             }
             .frame(width: size, height: size)
+            .overlay {
+                if keyboardFocused {
+                    FocusRing(shape: Circle())
+                }
+            }
             .contentShape(Circle())
             .onHover { hovering = $0 }
             .gesture(
@@ -213,6 +221,29 @@ struct ColorWheelControl: View {
             .simultaneousGesture(TapGesture(count: 2).onEnded {
                 wheel = ColorWheel(x: 0, y: 0, level: wheel.level)
             })
+            .focusable(isEnabled && !behindModal, interactions: .activate)
+            .focused($keyboardFocused)
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .downArrow, .upArrow]) { press in
+                let step = press.modifiers.contains(.shift) ? 0.1 : 0.02
+                var x = wheel.x
+                var y = wheel.y
+                switch press.key {
+                case .leftArrow: x -= step
+                case .rightArrow: x += step
+                case .downArrow: y -= step
+                default: y += step
+                }
+                let radius = (x * x + y * y).squareRoot()
+                if radius > 1 {
+                    x /= radius
+                    y /= radius
+                }
+                model.beginInteraction()
+                wheel = ColorWheel(x: x, y: y, level: wheel.level)
+                model.endInteraction()
+                return .handled
+            }
+            .tracksKeyboardFocus(keyboardFocused)
             .accessibilityElement()
             .accessibilityLabel("\(title) tint")
             .accessibilityValue(wheel.x == 0 && wheel.y == 0 ? "None" : "Set")
