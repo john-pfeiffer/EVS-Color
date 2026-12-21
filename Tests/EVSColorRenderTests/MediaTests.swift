@@ -221,6 +221,80 @@ final class MediaTests: XCTestCase {
         XCTAssertEqual(VideoGeometry.quarterTurns(for: transform), 0, "rotation is baked in, not flagged")
     }
 
+    // MARK: Audio
+
+    func runExport(_ source: URL, codec: VideoExportOptions.Codec, container: VideoExportOptions.Container) async throws -> URL {
+        var options = VideoExportOptions()
+        options.codec = codec
+        options.container = container
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("evs-audio-\(UUID().uuidString).\(options.effectiveContainer.fileExtension)")
+        try await VideoExporter().export(
+            source: source, destination: out, settings: GradeSettings(), techLUT: nil, lookLUT: nil,
+            options: options, progress: { _ in })
+        return out
+    }
+
+    func testTestMovieHasAudibleAudio() async throws {
+        let url = try makeTestMovie(audio: .pcm)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let audio = try await decodeAudio(url)
+        XCTAssertEqual(audio.trackCount, 1)
+        XCTAssertEqual(audio.formatID, kAudioFormatLinearPCM)
+        XCTAssertEqual(audio.seconds, 0.5, accuracy: 0.02)
+        // A sine of amplitude 8000 has an RMS of about 5660.
+        XCTAssertEqual(audio.rms, 5657, accuracy: 300)
+    }
+
+    func testExportKeepsUncompressedAudioInMov() async throws {
+        _ = try makeRenderer()
+        let source = try makeTestMovie(audio: .pcm)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let out = try await runExport(source, codec: .hevc10, container: .mov)
+        defer { try? FileManager.default.removeItem(at: out) }
+        let audio = try await decodeAudio(out)
+        XCTAssertEqual(audio.trackCount, 1)
+        XCTAssertEqual(audio.formatID, kAudioFormatLinearPCM, "audio is copied, not re-encoded")
+        XCTAssertEqual(audio.seconds, 0.5, accuracy: 0.02)
+        XCTAssertEqual(audio.rms, 5657, accuracy: 300)
+        let movie = try await decodeMovie(out)
+        XCTAssertEqual(movie.frameCount, 12)
+    }
+
+    func testExportConvertsUncompressedAudioForMP4() async throws {
+        _ = try makeRenderer()
+        // MP4 cannot hold the camera's PCM audio, so it is encoded as AAC.
+        let source = try makeTestMovie(audio: .pcm)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let out = try await runExport(source, codec: .h264, container: .mp4)
+        defer { try? FileManager.default.removeItem(at: out) }
+        XCTAssertEqual(out.pathExtension, "mp4")
+        let audio = try await decodeAudio(out)
+        XCTAssertEqual(audio.trackCount, 1)
+        XCTAssertEqual(audio.formatID, kAudioFormatMPEG4AAC)
+        XCTAssertEqual(audio.seconds, 0.5, accuracy: 0.08)
+        XCTAssertEqual(audio.rms, 5657, accuracy: 1200)
+        let movie = try await decodeMovie(out)
+        XCTAssertEqual(movie.frameCount, 12)
+    }
+
+    func testExportPassesCompressedAudioThrough() async throws {
+        _ = try makeRenderer()
+        let source = try makeTestMovie(audio: .aac)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let original = try await decodeAudio(source)
+        XCTAssertEqual(original.formatID, kAudioFormatMPEG4AAC)
+        for container in VideoExportOptions.Container.allCases {
+            let out = try await runExport(source, codec: .hevc10, container: container)
+            defer { try? FileManager.default.removeItem(at: out) }
+            let audio = try await decodeAudio(out)
+            XCTAssertEqual(audio.trackCount, 1, "\(container)")
+            XCTAssertEqual(audio.formatID, kAudioFormatMPEG4AAC, "\(container)")
+            XCTAssertEqual(audio.seconds, original.seconds, accuracy: 0.1, "\(container)")
+            XCTAssertEqual(audio.rms, original.rms, accuracy: max(original.rms * 0.1, 50), "\(container)")
+        }
+    }
+
     func testExportOfMissingFileFails() async {
         let missing = URL(fileURLWithPath: "/nonexistent/evs-missing.mov")
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("evs-never-\(UUID().uuidString).mov")

@@ -228,36 +228,46 @@ func writeMovie(_ scene: Scene, frames: Int, fps: Int32, to url: URL) throws {
     guard writer.startWriting() else { throw writer.error ?? VideoExportError.cannotWrite("sample movie") }
     writer.startSession(atSourceTime: .zero)
 
-    func waitUntilReady(_ input: AVAssetWriterInput) {
-        var waited = 0
-        while !input.isReadyForMoreMediaData && waited < 10000 {
-            usleep(1000)
-            waited += 1
-        }
-    }
-
+    // Each track is fed whenever it asks for more. The writer interleaves the two, so it
+    // stops accepting one track until the other has caught up; feeding them in a fixed
+    // order can therefore wait for ever.
     let sampleRate = 48000.0
     let samplesPerFrame = Int(sampleRate) / Int(fps)
-    for frame in 0..<frames {
-        guard let buffer = PixelBufferTextureCache.makePixelBuffer(
-            width: scene.width, height: scene.height, pixelFormat: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange) else {
-            throw VideoExportError.cannotWrite("sample frame buffer")
+    var frame = 0, chunk = 0, idle = 0
+    while frame < frames || chunk < frames {
+        var progressed = false
+        if frame < frames && video.isReadyForMoreMediaData {
+            guard let buffer = PixelBufferTextureCache.makePixelBuffer(
+                width: scene.width, height: scene.height, pixelFormat: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange) else {
+                throw VideoExportError.cannotWrite("sample frame buffer")
+            }
+            // The sun drifts across the sky so playback is visibly moving.
+            let sunX = 0.6 + 0.2 * Double(frame) / Double(max(frames - 1, 1))
+            fillFLog(buffer, scene: scene, sunX: sunX)
+            guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: fps)) else {
+                throw writer.error ?? VideoExportError.cannotWrite("sample frame")
+            }
+            frame += 1
+            if frame == frames { video.markAsFinished() }
+            progressed = true
         }
-        // The sun drifts across the sky so playback is visibly moving.
-        let sunX = 0.6 + 0.2 * Double(frame) / Double(max(frames - 1, 1))
-        fillFLog(buffer, scene: scene, sunX: sunX)
-        waitUntilReady(video)
-        guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: fps)) else {
-            throw writer.error ?? VideoExportError.cannotWrite("sample frame")
+        if chunk < frames && audio.isReadyForMoreMediaData {
+            let tone = try toneBuffer(startSample: chunk * samplesPerFrame, count: samplesPerFrame, sampleRate: sampleRate)
+            guard audio.append(tone) else {
+                throw writer.error ?? VideoExportError.cannotWrite("sample audio")
+            }
+            chunk += 1
+            if chunk == frames { audio.markAsFinished() }
+            progressed = true
         }
-        waitUntilReady(audio)
-        let tone = try toneBuffer(startSample: frame * samplesPerFrame, count: samplesPerFrame, sampleRate: sampleRate)
-        guard audio.append(tone) else {
-            throw writer.error ?? VideoExportError.cannotWrite("sample audio")
+        if progressed {
+            idle = 0
+        } else {
+            idle += 1
+            if idle > 15000 { throw writer.error ?? VideoExportError.cannotWrite("the sample movie writer stalled") }
+            usleep(1000)
         }
     }
-    video.markAsFinished()
-    audio.markAsFinished()
     let done = DispatchSemaphore(value: 0)
     writer.finishWriting { done.signal() }
     done.wait()

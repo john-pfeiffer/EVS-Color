@@ -101,9 +101,63 @@ func fillBars(_ buffer: CVPixelBuffer) {
     PixelBufferTextureCache.tagRec709(buffer)
 }
 
-/// Writes a short 10-bit ProRes clip of colour bars and returns its URL.
+enum TestAudio {
+    case none
+    /// Uncompressed 16-bit PCM, as the X-T4 records.
+    case pcm
+    /// AAC, as a GoPro records.
+    case aac
+}
+
+/// One buffer of a 440 Hz stereo tone as 16-bit PCM.
+func makeToneBuffer(startSample: Int, count: Int, sampleRate: Double = 48000) throws -> CMSampleBuffer {
+    var description = AudioStreamBasicDescription(
+        mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+        mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+        mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
+    var format: CMAudioFormatDescription?
+    guard CMAudioFormatDescriptionCreate(
+        allocator: kCFAllocatorDefault, asbd: &description, layoutSize: 0, layout: nil,
+        magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format) == noErr,
+        let format else {
+        throw VideoExportError.cannotWrite("test audio format")
+    }
+    var samples = [Int16](repeating: 0, count: count * 2)
+    for i in 0..<count {
+        let t = Double(startSample + i) / sampleRate
+        let value = Int16(sin(t * 2 * .pi * 440) * 8000)
+        samples[i * 2] = value
+        samples[i * 2 + 1] = value
+    }
+    let byteCount = samples.count * 2
+    var block: CMBlockBuffer?
+    guard CMBlockBufferCreateWithMemoryBlock(
+        allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: byteCount,
+        blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+        dataLength: byteCount, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block) == noErr,
+        let block else {
+        throw VideoExportError.cannotWrite("test audio block")
+    }
+    let status = samples.withUnsafeBytes { raw in
+        CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: byteCount)
+    }
+    guard status == noErr else { throw VideoExportError.cannotWrite("test audio copy") }
+    var sample: CMSampleBuffer?
+    guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+        allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: count,
+        presentationTimeStamp: CMTime(value: CMTimeValue(startSample), timescale: CMTimeScale(sampleRate)),
+        packetDescriptions: nil, sampleBufferOut: &sample) == noErr,
+        let sample else {
+        throw VideoExportError.cannotWrite("test audio buffer")
+    }
+    return sample
+}
+
+/// Writes a short 10-bit ProRes clip of colour bars, optionally with a tone as audio,
+/// and returns its URL.
 func makeTestMovie(width: Int = 320, height: Int = 180, frames: Int = 12, transform: CGAffineTransform = .identity,
-                   name: String = "evs-test-source") throws -> URL {
+                   audio: TestAudio = .none, name: String = "evs-test-source") throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString).mov")
     let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
     let settings: [String: Any] = [
@@ -127,29 +181,125 @@ func makeTestMovie(width: Int = 320, height: Int = 180, frames: Int = 12, transf
             kCVPixelBufferHeightKey as String: height,
         ])
     writer.add(input)
+
+    var audioInput: AVAssetWriterInput?
+    switch audio {
+    case .none:
+        break
+    case .pcm:
+        audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 48000,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+    case .aac:
+        audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 48000,
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 128_000,
+        ])
+    }
+    if let audioInput {
+        audioInput.expectsMediaDataInRealTime = false
+        writer.add(audioInput)
+    }
+
     guard writer.startWriting() else { throw writer.error ?? VideoExportError.cannotWrite("test movie") }
     writer.startSession(atSourceTime: .zero)
-    for i in 0..<frames {
-        var waited = 0
-        while !input.isReadyForMoreMediaData && waited < 5000 {
-            usleep(2000)
-            waited += 1
+
+    // Each track is fed whenever it asks for more: the writer interleaves the tracks and
+    // stops accepting one until the other has caught up, so a fixed order can wait for ever.
+    let samplesPerFrame = 2000 // 48 kHz at 24 frames a second
+    let chunks = audioInput == nil ? 0 : frames
+    var frame = 0, chunk = 0, idle = 0
+    while frame < frames || chunk < chunks {
+        var progressed = false
+        if frame < frames && input.isReadyForMoreMediaData {
+            guard let buffer = PixelBufferTextureCache.makePixelBuffer(
+                width: width, height: height, pixelFormat: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange) else {
+                throw VideoExportError.cannotWrite("test buffer")
+            }
+            fillBars(buffer)
+            guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 24)) else {
+                throw writer.error ?? VideoExportError.cannotWrite("test frame")
+            }
+            frame += 1
+            if frame == frames { input.markAsFinished() }
+            progressed = true
         }
-        guard let buffer = PixelBufferTextureCache.makePixelBuffer(
-            width: width, height: height, pixelFormat: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange) else {
-            throw VideoExportError.cannotWrite("test buffer")
+        if let audioInput, chunk < chunks, audioInput.isReadyForMoreMediaData {
+            guard audioInput.append(try makeToneBuffer(startSample: chunk * samplesPerFrame, count: samplesPerFrame)) else {
+                throw writer.error ?? VideoExportError.cannotWrite("test audio")
+            }
+            chunk += 1
+            if chunk == chunks { audioInput.markAsFinished() }
+            progressed = true
         }
-        fillBars(buffer)
-        guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 24)) else {
-            throw writer.error ?? VideoExportError.cannotWrite("test frame")
+        if progressed {
+            idle = 0
+        } else {
+            idle += 1
+            if idle > 10000 { throw writer.error ?? VideoExportError.cannotWrite("the test movie writer stalled") }
+            usleep(1000)
         }
     }
-    input.markAsFinished()
     let done = DispatchSemaphore(value: 0)
     writer.finishWriting { done.signal() }
     done.wait()
     guard writer.status == .completed else { throw writer.error ?? VideoExportError.cannotWrite("test movie") }
     return url
+}
+
+struct DecodedAudio {
+    var trackCount: Int
+    /// Four-character format of the first audio track, e.g. kAudioFormatMPEG4AAC.
+    var formatID: AudioFormatID
+    var seconds: Double
+    /// Loudness of the decoded signal (16-bit scale); silence is 0.
+    var rms: Double
+}
+
+/// Reads back the audio of a movie: its format as stored, and its decoded loudness.
+func decodeAudio(_ url: URL) async throws -> DecodedAudio {
+    let asset = AVURLAsset(url: url)
+    let tracks = try await asset.loadTracks(withMediaType: .audio)
+    guard let track = tracks.first else {
+        return DecodedAudio(trackCount: 0, formatID: 0, seconds: 0, rms: 0)
+    }
+    let (formats, range) = try await track.load(.formatDescriptions, .timeRange)
+    let formatID = formats.first.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mFormatID } ?? 0
+
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        AVFormatIDKey: kAudioFormatLinearPCM,
+        AVLinearPCMBitDepthKey: 16,
+        AVLinearPCMIsFloatKey: false,
+        AVLinearPCMIsBigEndianKey: false,
+        AVLinearPCMIsNonInterleaved: false,
+    ])
+    reader.add(output)
+    guard reader.startReading() else { throw reader.error ?? VideoExportError.cannotRead("test audio decode") }
+    var sumSquares = 0.0
+    var count = 0
+    while let sample = output.copyNextSampleBuffer() {
+        guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+        let length = CMBlockBufferGetDataLength(block)
+        var bytes = [UInt8](repeating: 0, count: length)
+        guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: &bytes) == noErr else { continue }
+        bytes.withUnsafeBytes { raw in
+            for value in raw.bindMemory(to: Int16.self) {
+                sumSquares += Double(value) * Double(value)
+                count += 1
+            }
+        }
+    }
+    let rms = count > 0 ? (sumSquares / Double(count)).squareRoot() : 0
+    return DecodedAudio(trackCount: tracks.count, formatID: formatID, seconds: range.duration.seconds, rms: rms)
 }
 
 struct DecodedMovie {
