@@ -28,6 +28,9 @@ struct ContentView: View {
         // and nothing behind it changes its look.
         .allowsHitTesting(!model.isModalOpen)
         .environment(\.isBehindModal, model.isModalOpen)
+        .onChange(of: model.isModalOpen, initial: true) { _, open in
+            model.viewer.isBehindModal = open
+        }
         .background(Theme.Palette.background)
         .overlay {
             if isDropTarget {

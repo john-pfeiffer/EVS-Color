@@ -375,6 +375,16 @@ done
 quit_app
 echo "::notice title=Keyboard alone::after Tab and right arrow at 38 stops, Light and Colour are $(saved PHOTO basic) (they started as exposure -0.3, temperature 15, the rest 0)"
 
+# The same page with Tab alone, twice round, to see the whole order and that every
+# stop is reached again after the inspector has scrolled.
+seed photo "$PHOTO_GRADE"
+launch -inspectorTab grade
+for i in $(seq 1 84); do
+  press "$KEY_TAB" 0.25
+  capture_small "k-order-$(printf %02d "$i")"
+done
+quit_app
+
 # Tab through the Masks page: rows, their buttons, the switch and the shape choice.
 seed photo "$PHOTO_GRADE"
 launch -inspectorTab masks

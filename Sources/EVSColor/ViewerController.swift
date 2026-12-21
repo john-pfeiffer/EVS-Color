@@ -32,6 +32,8 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     @Published private(set) var hoveredHandle: MaskHandle?
     @Published private(set) var draggedHandle: MaskHandle?
     let histogram = HistogramModel()
+    /// True while a dialog is open over the window; the picture then leaves the Tab order.
+    var isBehindModal = false
 
     private(set) var renderer: Renderer?
     private var cache: PixelBufferTextureCache?
@@ -466,6 +468,11 @@ final class ViewerMTKView: MTKView {
     private var tracking: NSTrackingArea?
 
     override var acceptsFirstResponder: Bool { true }
+
+    /// Tab skips the picture while a dialog is open over it.
+    override var canBecomeKeyView: Bool {
+        super.canBecomeKeyView && controller?.isBehindModal != true
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
