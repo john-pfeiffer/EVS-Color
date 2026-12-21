@@ -425,6 +425,96 @@ press "$KEY_ESCAPE" 1
 quit_app
 defaults write NSGlobalDomain AppleKeyboardUIMode -int 0
 
+# ---- Speed: one slider dragged back and forth, on a photo and on a video. The app times
+# the drag itself and writes the figures to its log, which is read at the end.
+speed_drag() {
+  POINTER_PAUSE=0 pointer down "$EXPOSURE_ZERO_X" "$EXPOSURE_Y"
+  for leg in 1 2 3 4; do
+    POINTER_PAUSE=0 pointer dragto $(( EXPOSURE_ZERO_X + 70 )) "$EXPOSURE_Y"
+    POINTER_PAUSE=0 pointer dragto $(( EXPOSURE_ZERO_X - 70 )) "$EXPOSURE_Y"
+  done
+  POINTER_PAUSE=0 pointer dragto "$EXPOSURE_ZERO_X" "$EXPOSURE_Y"
+  pointer up "$EXPOSURE_ZERO_X" "$EXPOSURE_Y"
+  sleep 1
+}
+seed photo "$PHOTO_GRADE"
+launch -inspectorTab grade
+speed_drag
+quit_app
+seed movie "$VIDEO_GRADE"
+launch -inspectorTab grade
+speed_drag
+quit_app
+
+# ---- Focus mode: full screen shows the picture alone, and the panels come in from the
+# right and bottom edges of the screen. In full screen the window starts at the screen's
+# top-left corner.
+KEY_FULLSCREEN='tell application "System Events" to keystroke "f" using {control down, command down}'
+KEY_FOCUS='tell application "System Events" to keystroke "f" using {command down, shift down}'
+defaults delete com.evs.color focusHintsShown 2>/dev/null
+defaults delete com.evs.color hidesPanelsInFullScreen 2>/dev/null
+full_screen_frame() {
+  WIN_X=0
+  WIN_Y=0
+  CUR_W="${SCREEN_W:-1024}"
+  CUR_H="${SCREEN_H:-768}"
+  place
+}
+seed photo "$PHOTO_GRADE"
+launch -inspectorTab grade
+press "$KEY_FULLSCREEN" 4
+full_screen_frame
+pointer move 400 300
+capture f1-focus
+pointer move $(( CUR_W - 1 )) 400
+capture f2-inspector-in
+pointer down $(( EXPOSURE_ZERO_X - 5 )) "$EXPOSURE_Y"
+pointer dragto $(( EXPOSURE_ZERO_X + 26 )) "$EXPOSURE_Y"
+capture_pointer f3-inspector-dragging
+pointer up $(( EXPOSURE_ZERO_X + 26 )) "$EXPOSURE_Y"
+pointer move 400 300
+sleep 2
+capture f4-picture-again
+pointer move 400 $(( CUR_H - 1 ))
+capture f5-bottom-in
+pointer move 400 300
+sleep 2
+pointer move 400 0
+sleep 2
+capture f6-menu-bar
+pointer move 400 300
+sleep 2
+press "$KEY_FOCUS" 2
+capture f7-panels-kept
+press "$KEY_FOCUS" 2
+capture f8-focus-again
+press "$KEY_ESCAPE" 4
+capture f9-back-in-a-window
+quit_app
+echo "::notice title=Focus mode::a slider dragged in the inspector brought in from the edge: exposure -0.3 -> $(saved PHOTO basic exposure) (expected about 1.69)"
+
+# The same on video, recorded: into full screen, each panel in and out, and back.
+seed movie "$VIDEO_GRADE"
+launch -inspectorTab grade
+screencapture -x -v -V 13 "$OUT/motion-focus.mov" &
+RECORDER=$!
+( sleep 24; kill "$RECORDER" 2>/dev/null ) &
+sleep 1.5
+press "$KEY_FULLSCREEN" 3
+full_screen_frame
+POINTER_PAUSE=0 pointer move $(( CUR_W - 1 )) 400
+sleep 1.3
+POINTER_PAUSE=0 pointer move 400 300
+sleep 1.6
+POINTER_PAUSE=0 pointer move 400 $(( CUR_H - 1 ))
+sleep 1.3
+POINTER_PAUSE=0 pointer move 400 300
+sleep 1.6
+press "$KEY_ESCAPE" 2
+wait "$RECORDER" || echo "note: the screen recording did not finish cleanly"
+ls -la "$OUT/motion-focus.mov" 2>/dev/null || echo "note: no screen recording was written"
+quit_app
+
 # ---- Nothing open.
 python3 - "$SUPPORT" <<'PY'
 import json, os, sys
@@ -436,6 +526,11 @@ quit_app
 
 sleep 2
 kill "$LOG_STREAM" 2>/dev/null
+grep -o 'drag: .*' "$OUT/window.log" | while read -r line; do
+  case "$line" in
+    "drag: "[0-9][0-9]*) echo "::notice title=Speed of a drag::$line" ;;
+  esac
+done
 echo "::notice title=Window buttons::the window was set up $(grep -c 'window chrome attached' "$OUT/window.log") times; macOS moved its buttons and the app put them back $(grep -c 'window buttons put back' "$OUT/window.log") times"
 
 ls -la "$OUT"

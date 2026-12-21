@@ -4,25 +4,64 @@ import UniformTypeIdentifiers
 
 /// The whole window: top bar, viewer, transport and media strip on the left, the
 /// inspector on the right, and the layers that float above them.
+///
+/// In focus mode (full screen) the picture has the whole screen. The inspector waits
+/// off the right edge and the transport and strip off the bottom; each comes in over
+/// the picture while the pointer is at its edge or over it. The panels are the same
+/// views in both arrangements, so nothing in them is lost on the way in or out.
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
+    @StateObject private var inspectorReveal = EdgeReveal()
+    @StateObject private var bottomReveal = EdgeReveal()
     @State private var isDropTarget = false
     @State private var barInset = WindowChrome.defaultInset
 
     var body: some View {
-        HStack(spacing: 0) {
+        let focus = model.isFocusMode
+        // The transport is present whenever the list holds a video, so stepping between
+        // clips and stills does not resize the picture.
+        let hasVideo = model.items.contains { $0.kind == .video }
+        let bottomHeight = MediaStrip.height + (hasVideo ? Theme.Size.bar : 0)
+        let inspectorShown = !focus || inspectorReveal.isShown
+        let bottomShown = !focus || bottomReveal.isShown
+        ZStack {
+            ViewerArea(
+                viewer: model.viewer,
+                // Notices stay clear of a panel that has come in over the picture.
+                coveredBottom: focus && bottomShown ? bottomHeight : 0,
+                coveredTrailing: focus && inspectorShown ? InspectorView.width : 0)
+                .padding(.top, focus ? 0 : Theme.Size.bar)
+                .padding(.trailing, focus ? 0 : InspectorView.width)
+                .padding(.bottom, focus ? 0 : bottomHeight)
+
+            // In focus mode the top of the screen belongs to the menu bar.
+            TopBar(viewer: model.viewer, leadingInset: barInset)
+                .padding(.trailing, InspectorView.width)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .edgePanel(shown: !focus, edge: .top, distance: Theme.Size.bar)
+
             VStack(spacing: 0) {
-                TopBar(viewer: model.viewer, leadingInset: barInset)
-                ViewerArea(viewer: model.viewer)
-                // Present whenever the list holds a video, so stepping between clips
-                // and stills does not resize the picture.
-                if model.items.contains(where: { $0.kind == .video }) {
+                if hasVideo {
                     TransportBar(player: model.player)
                 }
                 MediaStrip()
             }
+            .onHover { bottomReveal.pointer(overPanel: $0) }
+            .padding(.trailing, inspectorShown ? InspectorView.width : 0)
+            .animation(inspectorShown ? Theme.Motion.enter : Theme.Motion.exit, value: inspectorShown)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .edgePanel(shown: bottomShown, edge: .bottom, distance: bottomHeight)
+
             InspectorView()
                 .hairline(.leading)
+                .onHover { inspectorReveal.pointer(overPanel: $0) }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .edgePanel(shown: inspectorShown, edge: .trailing, distance: InspectorView.width)
+
+            if focus {
+                EdgeZone(edge: .trailing) { inspectorReveal.pointer(overEdge: $0) }
+                EdgeZone(edge: .bottom) { bottomReveal.pointer(overEdge: $0) }
+            }
         }
         // While a dialog is open, nothing behind it can be clicked or reached with Tab,
         // and nothing behind it changes its look.
@@ -30,6 +69,13 @@ struct ContentView: View {
         .environment(\.isBehindModal, model.isModalOpen)
         .onChange(of: model.isModalOpen, initial: true) { _, open in
             model.viewer.isBehindModal = open
+        }
+        .onChange(of: focus) { _, _ in
+            inspectorReveal.reset()
+            bottomReveal.reset()
+        }
+        .onChange(of: inspectorReveal.isShown) { _, shown in
+            model.isInspectorRevealed = shown
         }
         .panelBackground()
         .overlay {
@@ -42,7 +88,9 @@ struct ContentView: View {
         }
         .overlay(ModalLayer())
         .overlay(PopupLayer(center: PopupCenter.shared))
-        .background(WindowChrome(barHeight: Theme.Size.bar, leadingInset: $barInset))
+        .background(WindowChrome(barHeight: Theme.Size.bar, leadingInset: $barInset, onFullScreen: { [model] in
+            model.setFullScreen($0)
+        }))
         .ignoresSafeArea()
         .frame(minWidth: 940, minHeight: 600)
         .focusEffectDisabled()
@@ -50,6 +98,116 @@ struct ContentView: View {
             model.handleDrop(providers)
             return true
         }
+    }
+}
+
+// MARK: - Focus mode
+
+/// Whether a panel that waits off an edge of the screen is in view. It comes in when the
+/// pointer reaches the edge and stays while the pointer is over it; a moment after the
+/// pointer has left, it goes, unless something in it is still in use.
+@MainActor
+final class EdgeReveal: ObservableObject {
+    @Published private(set) var isShown = false
+    private var overEdge = false
+    private var overPanel = false
+    private var leaving: Task<Void, Never>?
+
+    func pointer(overEdge: Bool) {
+        self.overEdge = overEdge
+        update()
+    }
+
+    func pointer(overPanel: Bool) {
+        self.overPanel = overPanel
+        update()
+    }
+
+    func reset() {
+        leaving?.cancel()
+        leaving = nil
+        overEdge = false
+        overPanel = false
+        if isShown {
+            isShown = false
+        }
+    }
+
+    private func update() {
+        leaving?.cancel()
+        leaving = nil
+        if overEdge || overPanel {
+            if !isShown {
+                isShown = true
+            }
+            return
+        }
+        guard isShown else { return }
+        leaving = Task { [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard !Task.isCancelled, let self else { return }
+                if !self.isInUse {
+                    self.isShown = false
+                    return
+                }
+            }
+        }
+    }
+
+    /// A drag that has wandered off the panel, a menu opened from it, a dialog, or
+    /// keyboard focus on one of its controls: none of these should have it pulled away.
+    private var isInUse: Bool {
+        NSEvent.pressedMouseButtons != 0 || PopupCenter.shared.isMenuOpen
+            || AppModel.shared.isModalOpen || KeyboardFocus.shared.isOnControl
+    }
+}
+
+/// A thin strip along a screen edge that brings a panel in when the pointer reaches it.
+/// In full screen the window's edge is the screen's, so the pointer cannot overshoot it.
+private struct EdgeZone: View {
+    let edge: Edge
+    let onHover: (Bool) -> Void
+
+    private static let depth: CGFloat = 4
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .frame(width: edge == .trailing ? Self.depth : nil, height: edge == .bottom ? Self.depth : nil)
+            .onHover(perform: onHover)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .trailing ? .trailing : .bottom)
+    }
+}
+
+/// Slides a panel off its edge, fading as it goes, when it is not shown. Out of view, it
+/// cannot be clicked or reached with Tab. With Reduce Motion on, it does not slide: it
+/// fades in where it belongs, and leaves at once.
+private struct EdgePanel: ViewModifier {
+    let shown: Bool
+    let edge: Edge
+    let distance: CGFloat
+    @Environment(\.isBehindModal) private var behindModal
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let away = shown ? 0 : distance
+        let curve = shown ? Theme.Motion.enter : Theme.Motion.exit
+        content
+            .allowsHitTesting(shown)
+            .environment(\.isBehindModal, behindModal || !shown)
+            .offset(
+                x: edge == .trailing ? away : edge == .leading ? -away : 0,
+                y: edge == .bottom ? away : edge == .top ? -away : 0)
+            .animation(reduceMotion ? nil : curve, value: shown)
+            .opacity(shown ? 1 : 0)
+            .animation(curve, value: shown)
+    }
+}
+
+private extension View {
+    func edgePanel(shown: Bool, edge: Edge, distance: CGFloat) -> some View {
+        modifier(EdgePanel(shown: shown, edge: edge, distance: distance))
     }
 }
 
@@ -190,6 +348,8 @@ private struct TopBar: View {
 private struct ViewerArea: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var viewer: ViewerController
+    var coveredBottom: CGFloat = 0
+    var coveredTrailing: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -243,8 +403,12 @@ private struct ViewerArea: View {
                 }
             }
             .padding(Theme.Space.x4)
+            .padding(.bottom, coveredBottom)
+            .padding(.trailing, coveredTrailing)
             .animation(Theme.Motion.exit, value: model.toast?.id)
             .animation(Theme.Motion.exit, value: model.exportJob != nil)
+            .animation(Theme.Motion.enter, value: coveredBottom)
+            .animation(Theme.Motion.enter, value: coveredTrailing)
         }
         .clipped()
     }

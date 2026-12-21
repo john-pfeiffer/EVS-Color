@@ -57,6 +57,20 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     private var histogramPending = false
 
     var settings = GradeSettings() {
+        didSet {
+            dirty = true
+            if settingsChangedAt == nil {
+                settingsChangedAt = CACurrentMediaTime()
+            }
+        }
+    }
+
+    /// When the oldest setting change not yet drawn was made.
+    private var settingsChangedAt: CFTimeInterval?
+
+    /// In focus mode a fitted picture goes right to the edges of the screen; in a
+    /// window it keeps a margin from the panels around it.
+    var fillsView = false {
         didSet { dirty = true }
     }
 
@@ -277,13 +291,16 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         commandBuffer.present(drawable)
         commandBuffer.commit()
         dirty = false
+        let finished = CACurrentMediaTime()
+        InteractionMeter.shared.noteFrame(preparing: finished - now, waited: settingsChangedAt.map { finished - $0 })
+        settingsChangedAt = nil
     }
 
     private func fitScale() -> Double {
         guard imageWidth > 0, imageHeight > 0, targetWidth > 0, targetHeight > 0 else { return 1 }
         return ViewTransform.fit(
             imageWidth: Int(imageWidth), imageHeight: Int(imageHeight),
-            targetWidth: targetWidth, targetHeight: targetHeight, padding: 24).scale
+            targetWidth: targetWidth, targetHeight: targetHeight, padding: fillsView ? 0 : 24).scale
     }
 
     private func currentTransform() -> ViewTransform {

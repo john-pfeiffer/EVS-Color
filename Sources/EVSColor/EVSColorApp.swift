@@ -93,6 +93,14 @@ struct EVSColorApp: App {
                     model.showPresetPrompt = true
                 }
                 .disabled(model.selectedItem == nil)
+                Menu("Apply Preset") {
+                    ForEach(model.presets) { preset in
+                        Button(preset.name) {
+                            model.applyPreset(preset)
+                        }
+                    }
+                }
+                .disabled(model.selectedItem == nil || model.presets.isEmpty)
                 Divider()
                 Button(model.showOriginal ? "Show Graded" : "Show Original") {
                     model.showOriginal.toggle()
@@ -131,6 +139,13 @@ struct EVSColorApp: App {
                     model.viewer.zoom(by: 0.8)
                 }
                 .keyboardShortcut("-")
+                Divider()
+                // Full screen with only the picture. In full screen, this hides the
+                // panels or brings them back.
+                Toggle("Focus Mode", isOn: Binding(
+                    get: { model.isFocusMode },
+                    set: { _ in model.toggleFocusMode() }))
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
                 Divider()
             }
         }

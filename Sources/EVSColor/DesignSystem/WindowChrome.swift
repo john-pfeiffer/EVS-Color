@@ -12,9 +12,11 @@ struct WindowChrome: NSViewRepresentable {
     /// size differs between macOS versions, or the normal inset in full screen, where
     /// there are none.
     @Binding var leadingInset: CGFloat
+    /// Told as soon as the window starts to enter or leave full screen.
+    var onFullScreen: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(barHeight: barHeight, leadingInset: $leadingInset)
+        Coordinator(barHeight: barHeight, leadingInset: $leadingInset, onFullScreen: onFullScreen)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -32,15 +34,17 @@ struct WindowChrome: NSViewRepresentable {
     final class Coordinator {
         private let barHeight: CGFloat
         private let leadingInset: Binding<CGFloat>
+        private let onFullScreen: (Bool) -> Void
         private weak var window: NSWindow?
         private var observers: [NSObjectProtocol] = []
         private var watched: [ObjectIdentifier] = []
         private var isLayingOut = false
         private var correctionsThisTurn = 0
 
-        init(barHeight: CGFloat, leadingInset: Binding<CGFloat>) {
+        init(barHeight: CGFloat, leadingInset: Binding<CGFloat>, onFullScreen: @escaping (Bool) -> Void) {
             self.barHeight = barHeight
             self.leadingInset = leadingInset
+            self.onFullScreen = onFullScreen
         }
 
         func attach(to window: NSWindow?) {
@@ -68,6 +72,27 @@ struct WindowChrome: NSViewRepresentable {
                     }
                 }
                 observers.append(observer)
+            }
+            // The layout changes as the transition starts, so the window arrives in
+            // full screen, or back from it, already arranged.
+            let transitions: [(Notification.Name, Bool)] = [
+                (NSWindow.willEnterFullScreenNotification, true),
+                (NSWindow.didEnterFullScreenNotification, true),
+                (NSWindow.willExitFullScreenNotification, false),
+                (NSWindow.didExitFullScreenNotification, false),
+            ]
+            for (name, fullScreen) in transitions {
+                let observer = NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.onFullScreen(fullScreen)
+                    }
+                }
+                observers.append(observer)
+            }
+            if window.styleMask.contains(.fullScreen) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onFullScreen(true)
+                }
             }
             chromeLog.debug("window chrome attached")
             layout()

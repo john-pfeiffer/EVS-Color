@@ -9,6 +9,7 @@ struct MediaStrip: View {
     /// The gap between a picture and its selection ring. The picture's radius plus
     /// this is the ring's radius.
     static let ringGap = Theme.Space.x1
+    static let height: CGFloat = 100
 
     var body: some View {
         EVSScrollArea(axis: .horizontal) {
@@ -36,7 +37,7 @@ struct MediaStrip: View {
             .padding(.top, Theme.Space.x3)
             .padding(.bottom, Theme.Space.x2)
         }
-        .frame(height: 100)
+        .frame(height: Self.height)
         .panelBackground()
         .hairline(.top)
     }

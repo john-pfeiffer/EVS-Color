@@ -121,6 +121,29 @@ final class AppModel: ObservableObject {
         didSet { viewer.bypass = showOriginal }
     }
 
+    /// The window fills the screen.
+    @Published private(set) var isFullScreen = false
+
+    /// Full screen is focus mode: the picture alone, with the panels waiting at the
+    /// screen's edges. Turning this off keeps the panels in view in full screen too.
+    @Published var hidesPanelsInFullScreen = UserDefaults.standard.object(forKey: "hidesPanelsInFullScreen") as? Bool ?? true {
+        didSet {
+            guard hidesPanelsInFullScreen != oldValue else { return }
+            UserDefaults.standard.set(hidesPanelsInFullScreen, forKey: "hidesPanelsInFullScreen")
+            pushOverlay()
+            viewer.fillsView = isFocusMode
+        }
+    }
+
+    /// In focus mode, whether the inspector has been brought in from its edge.
+    @Published var isInspectorRevealed = false {
+        didSet {
+            if isInspectorRevealed != oldValue {
+                pushOverlay()
+            }
+        }
+    }
+
     @Published private(set) var lutNames: [String] = []
     @Published private(set) var presets: [Preset] = []
     @Published private(set) var canUndo = false
@@ -182,9 +205,56 @@ final class AppModel: ObservableObject {
         grade.masks.first { $0.id == selectedMaskID }
     }
 
-    /// The selected mask while the Masks page is open: the one drawn and dragged in the viewer.
+    /// The selected mask while the Masks page is open and in view: the one drawn and
+    /// dragged in the viewer.
     var editableMask: MaskLayer? {
-        inspectorTab == .masks ? selectedMask : nil
+        inspectorTab == .masks && isInspectorInView ? selectedMask : nil
+    }
+
+    // MARK: - Focus mode
+
+    /// Only the picture is on screen.
+    var isFocusMode: Bool {
+        isFullScreen && hidesPanelsInFullScreen
+    }
+
+    var isInspectorInView: Bool {
+        !isFocusMode || isInspectorRevealed
+    }
+
+    /// The window reports that it is entering or leaving full screen.
+    func setFullScreen(_ fullScreen: Bool) {
+        guard fullScreen != isFullScreen else { return }
+        isFullScreen = fullScreen
+        if !fullScreen {
+            isInspectorRevealed = false
+        }
+        pushOverlay()
+        viewer.fillsView = isFocusMode
+        if isFocusMode {
+            showFocusHint()
+        }
+    }
+
+    /// The Focus Mode command. From a window it enters full screen with the panels
+    /// hidden; in full screen it hides the panels or brings them back.
+    func toggleFocusMode() {
+        if isFullScreen {
+            hidesPanelsInFullScreen.toggle()
+        } else {
+            hidesPanelsInFullScreen = true
+            viewer.window?.toggleFullScreen(nil)
+        }
+    }
+
+    /// The first few times, says where the controls have gone and offers them back.
+    private func showFocusHint() {
+        let shown = UserDefaults.standard.integer(forKey: "focusHintsShown")
+        guard shown < 3 else { return }
+        UserDefaults.standard.set(shown + 1, forKey: "focusHintsShown")
+        showToast(ToastMessage(text: "Controls are at the screen edges", actionTitle: "Show panels", action: { [weak self] in
+            self?.hidesPanelsInFullScreen = false
+        }), for: 8)
     }
 
     /// A dialog is open over the window.
@@ -208,9 +278,16 @@ final class AppModel: ObservableObject {
         guard let window = event.window, window === viewer.window, window.attachedSheet == nil,
               !isModalOpen, !PopupCenter.shared.isMenuOpen,
               !(window.firstResponder is NSText),
-              event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-              selectedItem != nil else { return false }
+              event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
         let isDown = event.type == .keyDown
+        // Escape leaves focus mode, as it leaves a full-screen video anywhere else.
+        if event.keyCode == 53, isFocusMode {
+            if isDown, !event.isARepeat {
+                window.toggleFullScreen(nil)
+            }
+            return true
+        }
+        guard selectedItem != nil else { return false }
         if event.charactersIgnoringModifiers == "\\" {
             if !event.isARepeat {
                 showOriginal = isDown
@@ -406,6 +483,7 @@ final class AppModel: ObservableObject {
     // MARK: - Editing the grade
 
     private func gradeDidChange(from old: GradeSettings) {
+        InteractionMeter.shared.noteChange()
         viewer.settings = grade
         syncLUTs()
         if let id = selectedMaskID, !grade.masks.contains(where: { $0.id == id }) {
@@ -435,6 +513,7 @@ final class AppModel: ObservableObject {
     func beginInteraction() {
         if interactionStart == nil {
             interactionStart = grade
+            InteractionMeter.shared.begin()
         }
     }
 
@@ -443,6 +522,7 @@ final class AppModel: ObservableObject {
             pushUndo(start)
         }
         interactionStart = nil
+        InteractionMeter.shared.end()
     }
 
     private func pushUndo(_ state: GradeSettings) {
@@ -551,7 +631,7 @@ final class AppModel: ObservableObject {
     }
 
     private func pushOverlay() {
-        viewer.overlayMask = showMaskOverlay && inspectorTab == .masks ? selectedMaskID : nil
+        viewer.overlayMask = showMaskOverlay && inspectorTab == .masks && isInspectorInView ? selectedMaskID : nil
     }
 
     // MARK: - LUTs
