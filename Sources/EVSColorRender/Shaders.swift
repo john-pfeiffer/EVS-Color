@@ -472,6 +472,23 @@ enum Shaders {
         return float4(saturate(c), 1.0);
     }
 
+    // ---------------------------------------------------------------- pyramid
+
+    // Halves one pyramid level into the next. Four bilinear taps cover a 4x4 block of
+    // the level above, so nothing is skipped when a level has an odd size.
+    fragment float4 evs_down_fragment(VOut in [[stage_in]],
+                                      constant Uniforms &u [[buffer(0)]],
+                                      texture2d<float> above [[texture(0)]],
+                                      sampler lin [[sampler(0)]]) {
+        float2 uv = in.pos.xy * u.viewA.xy;
+        float2 o = u.viewA.xy * 0.5;
+        float3 sum = above.sample(lin, uv + float2(-o.x, -o.y), level(0.0)).rgb;
+        sum += above.sample(lin, uv + float2(o.x, -o.y), level(0.0)).rgb;
+        sum += above.sample(lin, uv + float2(-o.x, o.y), level(0.0)).rgb;
+        sum += above.sample(lin, uv + float2(o.x, o.y), level(0.0)).rgb;
+        return float4(sum * 0.25, 1.0);
+    }
+
     // ---------------------------------------------------------------- glow passes
 
     // Keep only the highlights of the small graded frame.

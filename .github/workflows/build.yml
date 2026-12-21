@@ -20,7 +20,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Toolchain
         run: |
@@ -31,16 +31,10 @@ jobs:
         run: Scripts/ci-run.sh swift build
 
       - name: Test
-        env:
-          EVS_PROBE_REPORT: ${{ runner.temp }}/evs-probe.txt
         run: |
-          STATUS=0
-          Scripts/ci-run.sh swift test || STATUS=$?
-          if [ -f "$EVS_PROBE_REPORT" ]; then
-            ENC="$(sed -e 's/%/%25/g' "$EVS_PROBE_REPORT" | awk 'BEGIN{ORS="%0A"}{print}')"
-            echo "::notice title=Probe ${{ matrix.os }}::$ENC"
-          fi
-          exit $STATUS
+          Scripts/ci-run.sh swift test
+          SUMMARY="$(grep -E "Executed [0-9]+ tests" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^[[:space:]]*//')"
+          echo "::notice title=Tests ${{ matrix.os }}::${SUMMARY:-no summary found}"
 
       - name: Package app
         run: Scripts/ci-run.sh Scripts/make-app.sh
@@ -59,8 +53,10 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/upload-artifact@v4
+      # One download for people: the build made on the newest macOS.
+      - uses: actions/upload-artifact@v5
+        if: matrix.os == 'macos-26'
         with:
-          name: EVS-Color-${{ matrix.os }}
+          name: EVS-Color
           path: build/EVS-Color.zip
           if-no-files-found: error

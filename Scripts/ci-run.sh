@@ -2,7 +2,8 @@
 # Runs a command, mirrors its output, and on failure condenses compiler / test
 # errors into one GitHub annotation so they can be read without opening the log.
 set -uo pipefail
-LOG="$(mktemp)"
+# The log of the most recent command is kept where later CI steps can read it.
+LOG="${RUNNER_TEMP:-$(mktemp -d)}/ci-run.log"
 "$@" 2>&1 | tee "$LOG"
 STATUS=${PIPESTATUS[0]}
 if [ "$STATUS" -ne 0 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then

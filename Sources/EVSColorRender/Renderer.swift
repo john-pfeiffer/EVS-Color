@@ -128,6 +128,8 @@ public final class Renderer {
 
     private var smallTexture: MTLTexture?
     private var brightTexture: MTLTexture?
+    private var smallLevels: [MTLTexture] = []
+    private var brightLevels: [MTLTexture] = []
     private var glowTexture: MTLTexture?
     private var histogramBuffer: MTLBuffer?
 
@@ -267,11 +269,40 @@ public final class Renderer {
         enc.endEncoding()
     }
 
+    /// Deepest pyramid level the effects sample (the blur blends levels 6 and 7).
+    static let maxPyramidLevel = 7
+
     private func makeTarget(width: Int, height: Int, mipmapped: Bool) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: mipmapped)
+        if mipmapped {
+            d.mipmapLevelCount = min(d.mipmapLevelCount, Renderer.maxPyramidLevel + 1)
+        }
         d.usage = [.renderTarget, .shaderRead]
         d.storageMode = .private
         return device.makeTexture(descriptor: d)
+    }
+
+    /// One single-level view per mip level, so a pass can read one level while writing the next.
+    private func levelViews(of texture: MTLTexture) -> [MTLTexture] {
+        (0..<texture.mipmapLevelCount).compactMap { level in
+            texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: .type2D,
+                                    levels: level..<(level + 1), slices: 0..<1)
+        }
+    }
+
+    /// Fills every level below the base by repeatedly halving the one above it.
+    ///
+    /// Metal's `generateMipmaps` takes a single bilinear sample per output pixel, which
+    /// skips whole rows and columns whenever a level has an odd size, so small
+    /// highlights vanish from the deeper levels. The effects need every level to keep
+    /// the picture's energy, hence this explicit chain.
+    private func buildPyramid(_ cb: MTLCommandBuffer, views: [MTLTexture]) throws {
+        guard views.count > 1 else { return }
+        for level in 1..<views.count {
+            var u = GradeUniforms()
+            u[.viewA] = Vec4(1 / Float(views[level].width), 1 / Float(views[level].height), 0, 0)
+            try runPass(cb, target: views[level], fragment: "evs_down_fragment", uniforms: u, textures: [views[level - 1]])
+        }
     }
 
     /// Size of the effects buffer for a picture of the given display size.
@@ -292,6 +323,12 @@ public final class Renderer {
         smallTexture = small
         brightTexture = bright
         glowTexture = glow
+        smallLevels = levelViews(of: small)
+        brightLevels = levelViews(of: bright)
+        guard smallLevels.count == small.mipmapLevelCount, brightLevels.count == bright.mipmapLevelCount else {
+            smallTexture = nil
+            throw RendererError.resource("effects pyramid")
+        }
     }
 
     // MARK: - Rendering
@@ -374,22 +411,16 @@ public final class Renderer {
             sFrame.y = 0
             sFrame.w = -1
             su[.frameA] = sFrame
-            try runPass(cb, target: small, fragment: "evs_main_fragment", uniforms: su,
+            try runPass(cb, target: smallLevels[0], fragment: "evs_main_fragment", uniforms: su,
                         textures: [texA, texB, tech, look, dummy2D, dummy2D])
-            if let blit = cb.makeBlitCommandEncoder() {
-                blit.generateMipmaps(for: small)
-                blit.endEncoding()
-            }
+            try buildPyramid(cb, views: smallLevels)
 
             if glowOn {
                 var gu = u
                 gu[.viewA] = Vec4(1 / Float(bright.width), 1 / Float(bright.height), 0, 0)
-                try runPass(cb, target: bright, fragment: "evs_bright_fragment", uniforms: gu,
+                try runPass(cb, target: brightLevels[0], fragment: "evs_bright_fragment", uniforms: gu,
                             textures: [dummy2D, dummy2D, dummy3D, dummy3D, small, dummy2D])
-                if let blit = cb.makeBlitCommandEncoder() {
-                    blit.generateMipmaps(for: bright)
-                    blit.endEncoding()
-                }
+                try buildPyramid(cb, views: brightLevels)
                 try runPass(cb, target: glow, fragment: "evs_glow_fragment", uniforms: gu,
                             textures: [dummy2D, dummy2D, dummy3D, dummy3D, dummy2D, bright])
             }
