@@ -67,20 +67,21 @@ extension EnvironmentValues {
 private struct KeyboardFocusReport: ViewModifier {
     let isFocused: Bool
     @State private var id = UUID()
+    @State private var marker = AnchorBox()
     @Environment(\.revealInScrollArea) private var reveal
 
     func body(content: Content) -> some View {
         content
-            // What gets scrolled into view when Tab lands here is the control with some
-            // room around it, so it does not end up flush against the edge. The two
-            // paddings cancel out for layout.
-            .padding(Theme.Space.x3)
             .id(id)
-            .padding(-Theme.Space.x3)
+            .background(AnchorReader(box: marker))
             .onChange(of: isFocused, initial: true) { _, now in
                 KeyboardFocus.shared.set(id, focused: now)
                 if now {
+                    // When Tab lands on a control outside the visible part of a scroll
+                    // area, bring it into view, then leave some room around it so its
+                    // focus ring is not cut off at the edge.
                     reveal?(id)
+                    marker.scrollIntoView(margin: Theme.Space.x3)
                 }
             }
             .onDisappear {
@@ -222,6 +223,15 @@ final class AnchorBox {
         guard let view, let content = view.window?.contentView else { return .zero }
         let rect = view.convert(view.bounds, to: nil)
         return CGRect(x: rect.minX, y: content.bounds.height - rect.maxY, width: rect.width, height: rect.height)
+    }
+}
+
+extension AnchorBox {
+    /// Scrolls the scroll view the control sits in, if any, just far enough that the
+    /// control and `margin` points around it are in view.
+    func scrollIntoView(margin: CGFloat) {
+        guard let view else { return }
+        _ = view.scrollToVisible(view.bounds.insetBy(dx: -margin, dy: -margin))
     }
 }
 

@@ -29,6 +29,9 @@ That leaves `build/EVS Color.app`, which you can double-click or move to Applica
 
 ## Using it
 
+The window has the picture on the left and the controls on the right, in three tabs:
+**Grade**, **Effects** and **Masks**. The histogram stays above them.
+
 1. **Open** photos or video: drag them onto the window, or press ⌘O. They appear in
    the strip along the bottom. Each file keeps its own grade, saved automatically.
 2. **Input.** Pick the profile the file was shot in: Standard, F-Log, F-Log2,
@@ -41,17 +44,26 @@ That leaves `build/EVS Color.app`, which you can double-click or move to Applica
    controls. The rest (contrast, highlights, shadows, whites, blacks, saturation,
    vibrance, colour wheels) shape the converted picture.
 4. **Look.** Add a creative `.cube` LUT and set how strongly it applies.
-5. **Effects.** Glow, blur vignette, vignette and grain.
-6. **Masks.** Add a radial, linear-gradient or luminance-range mask, drag its handles
-   in the viewer, and give it its own exposure, contrast, saturation, temperature and
-   tint. Up to eight per file.
+5. **Effects.** Glow, blur vignette, vignette and grain, on the Effects tab.
+6. **Masks.** On the Masks tab, add a radial, linear-gradient or brightness-range
+   mask, drag its handles in the viewer, and give it its own exposure, contrast,
+   saturation, temperature and tint. Up to eight per file. The mask's outline shows
+   only while this tab is open.
 
    ![A radial mask with its handles](Docs/screenshot-masks.png)
 
-7. **Export** with ⌘E. Video is written as HEVC 10-bit, H.264 or ProRes 422 HQ with
+7. **Presets.** The Presets menu in the top bar saves the current look and applies a
+   saved one to another file. Input settings are not part of a preset.
+8. **Export** with ⌘E. Video is written as HEVC 10-bit, H.264 or ProRes 422 HQ with
    the original audio; photos as JPEG, HEIC, 16-bit TIFF or PNG. A `.mov` keeps the
    camera's audio untouched. An `.mp4` cannot hold the X-T4's uncompressed audio, so
-   there it is converted to AAC.
+   there it is converted to AAC. When the export finishes, a notice over the picture
+   offers **Show in Finder**.
+
+**Sliders.** Drag to change, hold Shift while dragging for fine steps, and
+double-click the slider, its name or its value to reset it. A slider that goes both
+ways fills from its neutral point, so the changed ones stand out. Each section's
+**Reset** comes alive once something in it has been changed.
 
 LUTs you import are copied into the app's library and stay available. Dropping a
 `.cube` file on the window imports it too.
@@ -66,7 +78,9 @@ LUTs you import are copied into the app's library and stay available. Dropping a
 | ⌘0 / ⌘1 | Fit the picture / one image pixel per screen pixel |
 | Scroll wheel, pinch | Zoom (with a trackpad, ⌘-scroll zooms and plain scroll pans) |
 | Double-click the picture | Switch between fit and 100% |
-| Double-click a slider's name | Reset that slider |
+| Double-click a slider | Reset that slider |
+| Shift-drag a slider | Fine adjustment |
+| Tab, then arrow keys | With *Keyboard navigation* on in System Settings: Tab moves between controls, and the arrow keys change the slider or colour wheel that has focus (Shift for bigger steps) |
 | ⌘Z / ⇧⌘Z | Undo / redo |
 | ⇧⌘C / ⇧⌘V | Copy / paste a grade (the input section stays with the file) |
 | ⇧⌘R | Reset the grade |
@@ -82,6 +96,22 @@ LUTs you import are copied into the app's library and stay available. Dropping a
   not to imitate any manufacturer's LUT.
 - Video is shown and exported as Rec.709, so what you see matches QuickTime Player.
 
+## The interface
+
+The window is drawn by the app itself rather than with standard macOS controls, in
+one dark, neutral theme so that nothing coloured sits next to the picture. Its
+palette, spacing and proportions follow the dark theme of
+[Base](https://github.com/uber/baseweb), Uber's open-source design system (MIT
+licence). The details, such as states, motion, alignment and how corners nest, were
+worked through with Jakub Krehel's
+[make-interfaces-feel-better](https://github.com/jakubkrehel/make-interfaces-feel-better)
+guidelines (MIT licence), which are kept in `.claude/skills/`.
+
+![The component gallery: sliders, switches, segmented controls and colour wheels in each state](Docs/screenshot-components.png)
+
+The menu bar, the window buttons, the Open and Save panels and right-click menus are
+the system's own.
+
 ## Not in this version
 
 Mask tracking and keyframes, curves, colour-range (HSL) selections, batch export,
@@ -95,9 +125,10 @@ One Swift package, no Xcode project:
 | --- | --- |
 | `EVSColorCore` | The grade model, `.cube` parser, log curves, colour maths and a CPU reference of the whole pipeline. Pure Swift; builds and tests on Linux. |
 | `EVSColorRender` | Metal renderer and shaders (compiled at run time from Swift strings), video frame textures, photo loading, photo and video export. |
-| `EVSColor` | The SwiftUI app. |
+| `EVSColor` | The SwiftUI app. `DesignSystem/` holds the tokens (`Theme.swift`) and every control. |
 | `evs-ref` | A command-line tool that grades a PPM image through the CPU reference. |
 | `evs-sample` | Writes a sample photo and a short F-Log clip with audio, for trying the app without camera files. |
+| `evs-pointer` | Sends real mouse moves, clicks and drags, so the GitHub build can exercise the interface. |
 
 ```bash
 swift test
@@ -106,6 +137,15 @@ swift test
 runs everything. On a Mac that includes the GPU tests, which compare the shader's
 output with the CPU reference pixel by pixel and round-trip real video encodes.
 
-The GitHub build also launches the packaged app on the sample media, takes
-screenshots of it, and exports a video and a photo through the interface. Those are
-in the run's `screenshots` artifact.
+Every control in every state is on one screen, the component gallery. Open it by
+launching the app with `-gallery 1` (2 and 3 are its other pages):
+
+```bash
+open "build/EVS Color.app" --args -gallery 1
+```
+
+The GitHub build also launches the packaged app on the sample media and drives it
+with real mouse and keyboard input: it drags a slider and a mask handle and checks
+the saved grade, walks the controls with Tab, exports a video and a photo through
+the interface, and takes screenshots throughout. Those are in the run's
+`screenshots` artifact.
