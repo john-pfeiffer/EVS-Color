@@ -41,9 +41,11 @@ private final class DroppedURLs: @unchecked Sendable {
     }
 }
 
+/// What was open when the app was last used.
 private struct SessionState: Codable {
     var files: [String] = []
     var selected: String?
+    var selectedMask: UUID?
 }
 
 /// Everything the windows show: the media list, the selected file's grade, the LUT
@@ -66,7 +68,12 @@ final class AppModel: ObservableObject {
     }
 
     @Published var selectedMaskID: UUID? {
-        didSet { pushOverlay() }
+        didSet {
+            pushOverlay()
+            if selectedMaskID != oldValue, !isRestoring {
+                saveSession()
+            }
+        }
     }
 
     /// Tints the selected mask's area red in the viewer.
@@ -125,7 +132,7 @@ final class AppModel: ObservableObject {
         if let session = library.load(SessionState.self, from: "session.json") {
             let urls = session.files.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
             if !urls.isEmpty {
-                addFiles(urls, select: session.selected.map { URL(fileURLWithPath: $0) })
+                addFiles(urls, select: session.selected.map { URL(fileURLWithPath: $0) }, mask: session.selectedMask)
             }
         }
     }
@@ -199,7 +206,7 @@ final class AppModel: ObservableObject {
 
     /// Adds files to the media strip (and LUTs to the LUT library), then selects
     /// `select` if given, otherwise the first file added.
-    func addFiles(_ urls: [URL], select preferred: URL? = nil) {
+    func addFiles(_ urls: [URL], select preferred: URL? = nil, mask restoredMask: UUID? = nil) {
         let all = MediaProbe.expand(urls)
         let luts = all.filter { MediaProbe.isLUT($0) }
         if !luts.isEmpty {
@@ -234,6 +241,9 @@ final class AppModel: ObservableObject {
             let target = preferred.flatMap { url in items.first { $0.url == url }?.id } ?? firstID
             if let target {
                 select(target)
+                if let restoredMask, grade.masks.contains(where: { $0.id == restoredMask }) {
+                    selectedMaskID = restoredMask
+                }
             }
             if !rejected.isEmpty {
                 alert = AlertMessage(
@@ -699,7 +709,8 @@ final class AppModel: ObservableObject {
     }
 
     private func saveSession() {
-        let state = SessionState(files: items.map { $0.url.path }, selected: selectedItem?.url.path)
+        let state = SessionState(
+            files: items.map { $0.url.path }, selected: selectedItem?.url.path, selectedMask: selectedMaskID)
         library.save(state, to: "session.json")
     }
 }

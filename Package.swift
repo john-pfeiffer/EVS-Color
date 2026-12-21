@@ -23,6 +23,8 @@ targets += [
     .target(name: "EVSColorRender", dependencies: ["EVSColorCore"]),
     .executableTarget(name: "EVSColor", dependencies: ["EVSColorCore", "EVSColorRender"]),
     .testTarget(name: "EVSColorRenderTests", dependencies: ["EVSColorCore", "EVSColorRender"]),
+    // Development tool: writes a synthetic F-Log clip and a photo for trying the app.
+    .executableTarget(name: "evs-sample", dependencies: ["EVSColorCore", "EVSColorRender"]),
 ]
 #endif
 

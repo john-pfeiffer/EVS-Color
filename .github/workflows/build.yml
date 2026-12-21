@@ -53,6 +53,20 @@ jobs:
             exit 1
           fi
 
+      # Pictures of the running app, for reviewing the interface from a build.
+      - name: Screenshots
+        if: matrix.os == 'macos-26'
+        continue-on-error: true
+        run: Scripts/ci-screenshots.sh build/screenshots
+
+      - uses: actions/upload-artifact@v6
+        if: matrix.os == 'macos-26'
+        continue-on-error: true
+        with:
+          name: screenshots
+          path: build/screenshots
+          if-no-files-found: warn
+
       # One download for people: the build made on the newest macOS.
       - uses: actions/upload-artifact@v6
         if: matrix.os == 'macos-26'
