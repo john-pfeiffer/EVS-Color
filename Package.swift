@@ -1,0 +1,32 @@
+// swift-tools-version: 5.9
+import PackageDescription
+
+// EVSColorCore is pure Swift and also builds on Linux (handy for running the colour
+// tests anywhere). Everything that touches Metal, AVFoundation or SwiftUI is macOS-only.
+var products: [Product] = [
+    .library(name: "EVSColorCore", targets: ["EVSColorCore"]),
+]
+
+var targets: [Target] = [
+    .target(name: "EVSColorCore"),
+    .testTarget(name: "EVSColorCoreTests", dependencies: ["EVSColorCore"]),
+]
+
+#if os(macOS)
+products += [
+    .library(name: "EVSColorRender", targets: ["EVSColorRender"]),
+    .executable(name: "EVSColor", targets: ["EVSColor"]),
+]
+targets += [
+    .target(name: "EVSColorRender", dependencies: ["EVSColorCore"]),
+    .executableTarget(name: "EVSColor", dependencies: ["EVSColorCore", "EVSColorRender"]),
+    .testTarget(name: "EVSColorRenderTests", dependencies: ["EVSColorCore", "EVSColorRender"]),
+]
+#endif
+
+let package = Package(
+    name: "EVSColor",
+    platforms: [.macOS(.v14)],
+    products: products,
+    targets: targets
+)

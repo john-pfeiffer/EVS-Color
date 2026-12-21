@@ -1,0 +1,66 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          INFO="$(sw_vers -productVersion) / $(xcodebuild -version | tr '\n' ' ') / $(swift --version 2>&1 | head -n 1) / $(uname -m)"
+          echo "::notice title=Toolchain ${{ matrix.os }}::$INFO"
+
+      - name: Build
+        run: Scripts/ci-run.sh swift build
+
+      - name: Test
+        env:
+          EVS_PROBE_REPORT: ${{ runner.temp }}/evs-probe.txt
+        run: |
+          STATUS=0
+          Scripts/ci-run.sh swift test || STATUS=$?
+          if [ -f "$EVS_PROBE_REPORT" ]; then
+            ENC="$(sed -e 's/%/%25/g' "$EVS_PROBE_REPORT" | awk 'BEGIN{ORS="%0A"}{print}')"
+            echo "::notice title=Probe ${{ matrix.os }}::$ENC"
+          fi
+          exit $STATUS
+
+      - name: Package app
+        run: Scripts/ci-run.sh Scripts/make-app.sh
+
+      - name: Launch smoke test
+        run: |
+          "build/EVS Color.app/Contents/MacOS/EVSColor" &
+          PID=$!
+          sleep 8
+          if kill -0 "$PID" 2>/dev/null; then
+            echo "::notice title=Smoke ${{ matrix.os }}::app stayed up for 8s"
+            kill "$PID"
+          else
+            wait "$PID"
+            echo "::error title=Smoke ${{ matrix.os }}::app exited early with status $?"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EVS-Color-${{ matrix.os }}
+          path: build/EVS-Color.zip
+          if-no-files-found: error
