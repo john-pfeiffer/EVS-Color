@@ -27,7 +27,7 @@ struct ContentView: View {
         .background(Theme.Palette.background)
         .overlay {
             if isDropTarget {
-                RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.surface, style: .continuous)
                     .strokeBorder(Theme.Palette.active, lineWidth: 2)
                     .padding(Theme.Space.x1)
                     .allowsHitTesting(false)
@@ -35,7 +35,7 @@ struct ContentView: View {
         }
         .overlay(ModalLayer())
         .overlay(PopupLayer(center: PopupCenter.shared))
-        .background(WindowChrome(barHeight: Theme.Size.topBar, isFullScreen: $isFullScreen))
+        .background(WindowChrome(barHeight: Theme.Size.bar, isFullScreen: $isFullScreen))
         .ignoresSafeArea()
         .frame(minWidth: 940, minHeight: 600)
         .focusEffectDisabled()
@@ -83,7 +83,7 @@ private struct TopBar: View {
                 .font(Theme.Typography.smallValue)
                 .foregroundStyle(Theme.Palette.textQuiet)
                 .frame(width: 44, alignment: .trailing)
-            HStack(spacing: 2) {
+            HStack(spacing: Theme.Space.x1) {
                 Button("Fit") {
                     viewer.zoomToFit()
                 }
@@ -106,7 +106,7 @@ private struct TopBar: View {
 
             MenuAnchor(alignTrailing: true, minWidth: 220, items: { presetItems }) { open in
                 Button(action: open) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Theme.Space.x1) {
                         Text("Presets")
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9, weight: .semibold))
@@ -125,8 +125,9 @@ private struct TopBar: View {
             .evsTooltip("Export the selected file  ⌘E")
         }
         .padding(.leading, isFullScreen ? Theme.Space.x4 : WindowChrome.buttonsWidth)
-        .padding(.trailing, Theme.Space.x3)
-        .frame(height: Theme.Size.topBar)
+        // The Export button is as far from the bar's end as from its top and bottom.
+        .padding(.trailing, Theme.Space.x2)
+        .frame(height: Theme.Size.bar)
         .background(WindowDragArea())
         .hairline(.bottom)
     }
@@ -192,10 +193,10 @@ private struct ViewerArea: View {
                     .font(Theme.Typography.smallStrong)
                     .foregroundStyle(Theme.Palette.textPrimary)
                     .padding(.horizontal, Theme.Space.x2)
-                    .frame(height: 22)
+                    .frame(height: 24)
                     .background(Capsule().fill(Color.black.opacity(0.6)))
                     .overlay(Capsule().strokeBorder(Theme.Palette.ring, lineWidth: 1))
-                    .padding(Theme.Space.x3)
+                    .padding(Theme.Space.x4)
                     .allowsHitTesting(false)
             }
         }
@@ -251,33 +252,8 @@ private struct ExportProgressNotice: View {
     let job: ExportJob
 
     var body: some View {
-        ToastContainer {
-            VStack(alignment: .leading, spacing: Theme.Space.x2) {
-                HStack(spacing: Theme.Space.x2) {
-                    Text("Exporting \(job.name)")
-                        .font(Theme.Typography.label)
-                        .foregroundStyle(Theme.Palette.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: Theme.Space.x2)
-                    Text("\(Int((job.progress * 100).rounded()))%")
-                        .font(Theme.Typography.value)
-                        .foregroundStyle(Theme.Palette.textTertiary)
-                        .frame(width: 40, alignment: .trailing)
-                }
-                HStack(spacing: Theme.Space.x3) {
-                    EVSProgressBar(fraction: job.progress)
-                    Button("Cancel") {
-                        model.cancelExport()
-                    }
-                    .buttonStyle(EVSButtonStyle(kind: .secondary, size: .small))
-                }
-            }
-            .padding(.leading, Theme.Space.x3)
-            .padding(.trailing, 6)
-            .padding(.top, Theme.Space.x2)
-            .padding(.bottom, 6)
-            .frame(width: 340)
+        EVSProgressNotice(message: "Exporting \(job.name)", fraction: job.progress) {
+            model.cancelExport()
         }
     }
 }
@@ -287,38 +263,11 @@ private struct ToastNotice: View {
     let toast: ToastMessage
 
     var body: some View {
-        ToastContainer {
-            HStack(spacing: Theme.Space.x2) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(toast.title)
-                        .font(Theme.Typography.label)
-                        .foregroundStyle(Theme.Palette.textPrimary)
-                        .lineLimit(1)
-                    if !toast.detail.isEmpty {
-                        Text(toast.detail)
-                            .font(Theme.Typography.small)
-                            .foregroundStyle(Theme.Palette.textTertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-                Spacer(minLength: Theme.Space.x2)
-                if let actionTitle = toast.actionTitle {
-                    Button(actionTitle) {
-                        model.performToastAction()
-                    }
-                    .buttonStyle(EVSButtonStyle(kind: .secondary, size: .small))
-                }
-                EVSIconButton(systemName: "xmark", label: "Dismiss", size: 24, glyphSize: 10) {
-                    model.dismissToast()
-                }
-            }
-            .padding(.leading, Theme.Space.x3)
-            .padding(.trailing, 6)
-            .padding(.vertical, Theme.Space.x2)
-            .frame(width: 340)
-        }
-        .accessibilityElement(children: .contain)
+        EVSToast(
+            message: toast.text,
+            actionTitle: toast.actionTitle,
+            onAction: { model.performToastAction() },
+            onDismiss: { model.dismissToast() })
     }
 }
 

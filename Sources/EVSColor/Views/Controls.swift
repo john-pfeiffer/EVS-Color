@@ -33,7 +33,7 @@ struct InspectorSection<Content: View>: View {
                         .accessibilityLabel("Reset \(title)")
                         // The button's own padding would set its word in from the
                         // column of values below; this lines the word up with them.
-                        .padding(.trailing, -8)
+                        .padding(.trailing, -Theme.Space.x2)
                 }
             }
             .frame(height: Theme.Size.control)
@@ -176,7 +176,7 @@ struct ColorWheelControl: View {
                     .frame(width: 3, height: 3)
                 Circle()
                     .fill(Color.white.opacity(dragging ? 0.18 : hovering && isEnabled ? 0.10 : 0))
-                    .frame(width: 22, height: 22)
+                    .frame(width: 20, height: 20)
                     .offset(puck)
                 Circle()
                     .fill(isEnabled ? Theme.Palette.active : Theme.Palette.textDisabled)

@@ -83,17 +83,57 @@ SCREEN="$(osascript -e 'tell application "Finder" to get bounds of window of des
 SCREEN_W="$(echo "$SCREEN" | cut -d, -f3)"
 SCREEN_H="$(echo "$SCREEN" | cut -d, -f4)"
 echo "screen: ${SCREEN_W:-?} x ${SCREEN_H:-?}"
+WIN_W="${SCREEN_W:-1024}"
+WIN_H="$(( ${SCREEN_H:-768} - 26 ))"
+# Where the window really is and how large, read back after each resize: the system
+# moves it below the menu bar and trims it to the screen.
 WIN_X=0
 WIN_Y=26
-WIN_W="${SCREEN_W:-1024}"
-WIN_H="$(( ${SCREEN_H:-768} - WIN_Y ))"
+CUR_W="$WIN_W"
+CUR_H="$WIN_H"
 
 resize() {
   osascript -e "tell application \"System Events\" to tell (first process whose name is \"EVSColor\")
-    set position of window 1 to {$WIN_X, $WIN_Y}
+    set position of window 1 to {0, 26}
     set size of window 1 to {$1, $2}
   end tell" || echo "note: could not resize the window"
   sleep 1
+  local frame
+  frame="$(osascript -e 'tell application "System Events" to tell (first process whose name is "EVSColor")
+    set p to position of window 1
+    set s to size of window 1
+    return ((item 1 of p) as text) & "," & ((item 2 of p) as text) & "," & ((item 1 of s) as text) & "," & ((item 2 of s) as text)
+  end tell' 2>/dev/null)"
+  if [[ "$frame" =~ ^-?[0-9]+,-?[0-9]+,[0-9]+,[0-9]+$ ]]; then
+    IFS=, read -r WIN_X WIN_Y CUR_W CUR_H <<< "$frame"
+  else
+    echo "note: could not read the window frame ('$frame'); assuming the one asked for"
+    CUR_W="$1"
+    CUR_H="$2"
+  fi
+  echo "window: ${CUR_W} x ${CUR_H} at ${WIN_X}, ${WIN_Y}"
+  place
+}
+
+# Where things are, for the pointer, in window points from the window's top-left corner.
+# The inspector is 340 wide on the right. The left column holds the top bar (44), the
+# viewer, the transport (44) and the strip (100). In the inspector, the histogram and
+# tabs take 144; the Grade page's first dropdown and first slider follow from that.
+place() {
+  LEFT_W=$(( CUR_W - 340 ))
+  BAR_Y=22
+  PRESETS_X=$(( LEFT_W - 123 ))
+  ORIGINAL_X=$(( LEFT_W - 187 ))
+  FIELD_X=$(( CUR_W - 124 ))
+  PROFILE_Y=198
+  EXPOSURE_Y=344
+  EXPOSURE_ZERO_X=$(( CUR_W - 148 ))
+  # The sample photo is 3:2 and is shown with 24 points around it; the radial mask's
+  # centre starts 72% across and 20% down.
+  IMAGE_W=$(( LEFT_W - 48 ))
+  IMAGE_H=$(( IMAGE_W * 2 / 3 ))
+  MASK_X=$(( 24 + IMAGE_W * 72 / 100 ))
+  MASK_Y=$(( 44 + (CUR_H - 188 - IMAGE_H) / 2 + IMAGE_H / 5 ))
 }
 
 KEY_SPACE='tell application "System Events" to key code 49'
@@ -141,16 +181,6 @@ pointer() {
 }
 "$POINTER" check
 
-# Where things are, for the pointer. The inspector is 340 wide on the right; the left
-# column holds the top bar (48), the viewer, the transport (44) and the strip (100).
-LEFT_W=$(( WIN_W - 340 ))
-PRESETS_X=$(( LEFT_W - 129 ))
-ORIGINAL_X=$(( LEFT_W - 195 ))
-FIELD_X=$(( WIN_W - 124 ))
-PROFILE_Y=190
-EXPOSURE_Y=336
-EXPOSURE_ZERO_X=$(( WIN_W - 148 ))
-
 VIDEO_GRADE='{"MOVIE": {"input": {"profile": 1}, "basic": {"contrast": 10, "saturation": 8},
   "glow": {"amount": 45, "threshold": 70, "radius": 60}, "vignette": {"amount": 30}}}'
 PHOTO_GRADE='{"PHOTO": {"basic": {"exposure": -0.3, "temperature": 15},
@@ -164,7 +194,7 @@ PHOTO_GRADE='{"PHOTO": {"basic": {"exposure": -0.3, "temperature": 15},
 # ---- The component gallery: every control in every state.
 launch -gallery 1
 capture g1-basics
-pointer click $(( WIN_W - 128 )) 24
+pointer click $(( CUR_W - 123 )) "$BAR_Y"
 press "$KEY_DOWN" 1
 press "$KEY_DOWN" 1
 capture g1-menu-keyboard
@@ -186,10 +216,10 @@ quit_app
 seed movie "$VIDEO_GRADE"
 launch -inspectorTab grade
 capture 2-video-flog-graded
-pointer move "$ORIGINAL_X" 24
-POINTER_PAUSE=2 pointer move $(( ORIGINAL_X + 1 )) 24
+pointer move "$ORIGINAL_X" "$BAR_Y"
+POINTER_PAUSE=2 pointer move $(( ORIGINAL_X + 1 )) "$BAR_Y"
 capture_pointer 2b-tooltip
-pointer click "$PRESETS_X" 24
+pointer click "$PRESETS_X" "$BAR_Y"
 capture 2c-presets-menu
 press "$KEY_ESCAPE" 1
 quit_app
@@ -230,9 +260,6 @@ quit_app
 launch -inspectorTab masks
 capture 6-photo-masks
 # The radial mask's centre handle: hover it, then drag it down and to the left.
-MASK_X=$(( 24 + (LEFT_W - 48) * 72 / 100 ))
-IMAGE_H=$(( (LEFT_W - 48) * 2 / 3 ))
-MASK_Y=$(( 48 + (WIN_H - 192 - IMAGE_H) / 2 + IMAGE_H / 5 ))
 pointer move "$MASK_X" "$MASK_Y"
 capture_pointer 6b-mask-handle-hover
 pointer down "$MASK_X" "$MASK_Y"

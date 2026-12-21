@@ -58,7 +58,9 @@ struct EVSScrollArea<Content: View>: View {
                     }
                 )
         }
-        .scrollIndicators(.hidden)
+        // `.never`, not `.hidden`: with a mouse attached macOS otherwise keeps its own
+        // scroll bar, which also takes its width out of the content.
+        .scrollIndicators(.never)
         .coordinateSpace(name: space)
         .overlay(ScrollMarker(tracker: tracker, axis: axis))
         .onAppear {
@@ -78,12 +80,13 @@ private struct ScrollMarker: View {
             let content = tracker.contentLength
             if viewport > 0, content > viewport + 1 {
                 let length = max(24, viewport * viewport / content)
+                // Four points thick, two in from the edge and from both ends.
                 let travel = max(viewport - length - 4, 0)
                 let progress = min(max(tracker.offset / (content - viewport), 0), 1)
                 let position = 2 + travel * progress
                 Capsule()
                     .fill(Color.white.opacity(0.28))
-                    .frame(width: axis == .vertical ? 3 : length, height: axis == .vertical ? length : 3)
+                    .frame(width: axis == .vertical ? 4 : length, height: axis == .vertical ? length : 4)
                     .offset(
                         x: axis == .vertical ? proxy.size.width - 6 : position,
                         y: axis == .vertical ? position : proxy.size.height - 6)

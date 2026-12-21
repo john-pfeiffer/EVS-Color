@@ -57,7 +57,9 @@ enum Theme {
         static let smallValue = Font.system(size: 11, weight: .regular).monospacedDigit()
     }
 
-    /// Spacing in steps of four points.
+    /// Spacing in steps of four points. Every gap and padding in the interface is one of
+    /// these. Two rules place things against a panel's edge: text and pictures sit `x4`
+    /// in, and anything with a fill of its own (a button, a row's highlight) sits `x2` in.
     enum Space {
         static let x1: CGFloat = 4
         static let x2: CGFloat = 8
@@ -68,19 +70,25 @@ enum Theme {
         static let x8: CGFloat = 32
     }
 
+    /// Three corner radii, kept low. Where one rounded shape sits close inside another,
+    /// the outer radius is exactly the inner radius plus the gap between them:
+    /// `inner` + 2 = `control` (the pill in a segmented control), and
+    /// `inner` + 4 = `surface` (rows in a menu, buttons in a row or a notice, a
+    /// thumbnail in its selection ring). Nothing else is rounder than `surface`.
     enum Radius {
-        static let small: CGFloat = 4
-        static let inner: CGFloat = 6
-        static let control: CGFloat = 8
-        static let menu: CGFloat = 10
-        static let panel: CGFloat = 12
-        static let dialog: CGFloat = 16
+        /// Things that sit inside something else: small buttons, menu rows, thumbnails.
+        static let inner: CGFloat = 4
+        /// Controls on a panel: buttons, fields, the segmented track.
+        static let control: CGFloat = 6
+        /// Things that hold controls: menus, list rows, notices, dialogs.
+        static let surface: CGFloat = 8
     }
 
     enum Size {
         static let row: CGFloat = 24
         static let control: CGFloat = 28
-        static let topBar: CGFloat = 48
+        /// The top bar and the transport: a control with `Space.x2` above and below.
+        static let bar: CGFloat = 44
         static let inspectorWidth: CGFloat = 340
         static let rowLabel: CGFloat = 84
         static let rowValue: CGFloat = 40
@@ -115,7 +123,7 @@ extension Color {
 extension View {
     /// A surface that floats above the panels. On a dark theme a shadow alone disappears,
     /// so a faint white ring draws the edge and the shadow adds depth.
-    func raisedSurface(radius: CGFloat = Theme.Radius.panel, fill: Color = Theme.Palette.raised) -> some View {
+    func raisedSurface(radius: CGFloat = Theme.Radius.surface, fill: Color = Theme.Palette.raised) -> some View {
         background(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(fill)

@@ -18,7 +18,8 @@ struct InspectorView: View {
                     style: .prominent,
                     animated: false)
             }
-            .padding(Theme.Space.x3)
+            // The same inset as everything below, so the column has one left edge.
+            .padding(Theme.Space.x4)
             // The top of the column is part of the window's top edge: it drags the window.
             .background(WindowDragArea())
             .hairline(.bottom)
@@ -313,7 +314,7 @@ private struct MasksPage: View {
                         .foregroundStyle(Theme.Palette.textQuiet)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    VStack(spacing: 2) {
+                    VStack(spacing: Theme.Space.x1) {
                         ForEach(masks) { mask in
                             MaskRow(mask: mask, isSelected: mask.id == model.selectedMaskID)
                         }
@@ -365,13 +366,13 @@ private struct MaskRow: View {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(mask.enabled ? Theme.Palette.textTertiary : Theme.Palette.textDisabled)
-                .frame(width: 18)
+                .frame(width: Theme.Space.x4)
             Text(mask.name)
                 .font(Theme.Typography.body)
                 .foregroundStyle(mask.enabled ? Theme.Palette.textPrimary : Theme.Palette.textDisabled)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .padding(.leading, 2)
+                .padding(.leading, Theme.Space.x1)
             Spacer(minLength: Theme.Space.x1)
             EVSIconButton(
                 systemName: mask.enabled ? "eye" : "eye.slash",
@@ -394,9 +395,9 @@ private struct MaskRow: View {
         .padding(.leading, Theme.Space.x2)
         .padding(.trailing, Theme.Space.x1)
         .frame(height: 32)
-        // The buttons' radius plus the gap around them equals the row's radius.
+        // The buttons' radius plus the four points around them equals the row's radius.
         .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.menu, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.surface, style: .continuous)
                 .fill(isSelected ? Theme.Palette.surface : hovering ? Theme.Palette.hover : Color.clear)
         )
         .contentShape(Rectangle())

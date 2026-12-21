@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// A dialog in the middle of the window, over a dimmed backdrop. It arrives with a
-/// slight scale (0.98 to 1) and leaves with a short fade.
+/// slight scale (0.98 to 1) and leaves with a short fade. Its content sits well inside
+/// its edge, so its corners follow nothing but the shared surface radius.
 struct DialogContainer<Content: View>: View {
     var width: CGFloat = 420
     /// Called when the backdrop is clicked. Leave nil for a dialog that needs an answer.
@@ -20,9 +21,9 @@ struct DialogContainer<Content: View>: View {
                     onDismiss?()
                 }
             content()
-                .padding(Theme.Space.x5)
+                .padding(Theme.Space.x6)
                 .frame(width: width, alignment: .leading)
-                .raisedSurface(radius: Theme.Radius.dialog, fill: Theme.Palette.background)
+                .raisedSurface(fill: Theme.Palette.background)
                 .scaleEffect(shown || reduceMotion ? 1 : 0.98)
                 .opacity(shown ? 1 : 0)
         }
@@ -56,8 +57,8 @@ struct DialogHeader: View {
     }
 }
 
-/// A short message that floats above the content. It slides up a fixed twelve points
-/// as it appears, whatever its size.
+/// The surface of a notice that floats above the content. It slides up a fixed twelve
+/// points as it appears, whatever its size.
 struct ToastContainer<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
@@ -66,7 +67,7 @@ struct ToastContainer<Content: View>: View {
 
     var body: some View {
         content()
-            .raisedSurface(radius: Theme.Radius.panel)
+            .raisedSurface()
             .offset(y: shown || reduceMotion ? 0 : 12)
             .opacity(shown ? 1 : 0)
             .onAppear {
@@ -74,6 +75,82 @@ struct ToastContainer<Content: View>: View {
                     shown = true
                 }
             }
+    }
+}
+
+/// Sizes shared by the notices shown over the viewer.
+enum EVSNotice {
+    static let width: CGFloat = 360
+    /// A small button with four points above and below it.
+    static let rowHeight: CGFloat = 32
+}
+
+/// A one-line notice: a message, at most one action, and a close button. The buttons
+/// sit four points inside the notice on every side, so their corners and its corners
+/// are concentric.
+struct EVSToast: View {
+    let message: String
+    var actionTitle: String?
+    var onAction: () -> Void = {}
+    var onDismiss: () -> Void = {}
+
+    var body: some View {
+        ToastContainer {
+            HStack(spacing: Theme.Space.x1) {
+                Text(message)
+                    .font(Theme.Typography.label)
+                    .foregroundStyle(Theme.Palette.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: Theme.Space.x2)
+                if let actionTitle {
+                    Button(actionTitle, action: onAction)
+                        .buttonStyle(EVSButtonStyle(kind: .secondary, size: .small))
+                }
+                EVSIconButton(systemName: "xmark", label: "Dismiss", size: 24, glyphSize: 10, action: onDismiss)
+            }
+            .padding(.leading, Theme.Space.x3)
+            .padding(.trailing, Theme.Space.x1)
+            .frame(width: EVSNotice.width, height: EVSNotice.rowHeight)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A notice for something under way: what it is, how far along, and a way to stop it.
+struct EVSProgressNotice: View {
+    let message: String
+    let fraction: Double
+    var onCancel: () -> Void = {}
+
+    var body: some View {
+        ToastContainer {
+            VStack(spacing: Theme.Space.x1) {
+                HStack(spacing: Theme.Space.x2) {
+                    Text(message)
+                        .font(Theme.Typography.label)
+                        .foregroundStyle(Theme.Palette.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    // Wide enough for "100%", so the button beside it never moves.
+                    Text("\(Int((fraction * 100).rounded()))%")
+                        .font(Theme.Typography.value)
+                        .foregroundStyle(Theme.Palette.textTertiary)
+                        .frame(width: 36, alignment: .trailing)
+                    Button("Cancel", action: onCancel)
+                        .buttonStyle(EVSButtonStyle(kind: .secondary, size: .small))
+                }
+                .padding(.leading, Theme.Space.x3)
+                .padding(.trailing, Theme.Space.x1)
+                .frame(height: EVSNotice.rowHeight)
+                EVSProgressBar(fraction: fraction)
+                    .padding(.horizontal, Theme.Space.x3)
+                    .padding(.bottom, Theme.Space.x3)
+            }
+            .frame(width: EVSNotice.width)
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -135,7 +212,7 @@ struct EVSTextField: View {
             .font(Theme.Typography.button)
             .foregroundStyle(Theme.Palette.textPrimary)
             .tint(Theme.Palette.active)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, Theme.Space.x3)
             .frame(height: 32)
             .background(shape.fill(Theme.Palette.surface))
             .overlay(shape.strokeBorder(focused ? Theme.Palette.active : Color.clear, lineWidth: 1.5))

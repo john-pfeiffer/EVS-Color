@@ -6,6 +6,9 @@ struct MediaStrip: View {
     @EnvironmentObject private var model: AppModel
 
     static let thumbnail = CGSize(width: 96, height: 54)
+    /// The gap between a picture and its selection ring. The picture's radius plus
+    /// this is the ring's radius.
+    static let ringGap = Theme.Space.x1
 
     var body: some View {
         EVSScrollArea(axis: .horizontal) {
@@ -24,11 +27,13 @@ struct MediaStrip: View {
                     }
                 }
                 .buttonStyle(AddTileStyle())
-                .padding(3)
+                .padding(MediaStrip.ringGap)
                 .evsTooltip("Open photos, videos or LUTs  ⌘O")
             }
-            .padding(.horizontal, 9)
-            .padding(.top, 9)
+            // With the ring's gap, the first picture is sixteen points from the left
+            // and from the top of the strip.
+            .padding(.horizontal, Theme.Space.x3)
+            .padding(.top, Theme.Space.x3)
             .padding(.bottom, Theme.Space.x2)
         }
         .frame(height: 100)
@@ -77,7 +82,7 @@ private struct MediaCell: View {
     var body: some View {
         let size = MediaStrip.thumbnail
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)
-        VStack(spacing: 3) {
+        VStack(spacing: Theme.Space.x1) {
             ZStack {
                 if let thumbnail = item.thumbnail {
                     Image(nsImage: thumbnail)
@@ -111,21 +116,22 @@ private struct MediaCell: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(Color.white)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 16, height: 16)
                         .background(Circle().fill(Color.black.opacity(0.65)))
-                        // The target is a little larger than the mark.
-                        .frame(width: 26, height: 26)
+                        // The target is larger than the mark, which sits four points
+                        // in from the picture's corner like the play badge opposite.
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .opacity(hovering ? 1 : 0)
                 .accessibilityLabel("Remove \(item.name) from the list")
             }
-            .padding(3)
+            .padding(MediaStrip.ringGap)
             // The selection ring follows the picture's corners at a constant distance.
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.inner + 3, style: .continuous)
-                    .strokeBorder(isSelected ? Theme.Palette.active : Color.clear, lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: Theme.Radius.inner + MediaStrip.ringGap, style: .continuous)
+                    .strokeBorder(isSelected ? Theme.Palette.active : Color.clear, lineWidth: 2)
             )
             Text(item.name)
                 .font(Theme.Typography.small)

@@ -80,7 +80,7 @@ private struct Segment: View {
                 .font(Theme.Typography.label)
                 .lineLimit(1)
                 .foregroundStyle(foreground)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Theme.Space.x2)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
                 .contentShape(Rectangle())

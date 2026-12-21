@@ -95,9 +95,10 @@ struct WindowChrome: NSViewRepresentable {
         }
     }
 
-    /// Where the first window button starts, and how much room the three need.
-    static let buttonsLeading: CGFloat = 18
-    static let buttonsWidth: CGFloat = 88
+    /// Where the first window button starts, and how much room the three need. The
+    /// buttons end up as far from the window's left edge as from its top.
+    static let buttonsLeading: CGFloat = 16
+    static let buttonsWidth: CGFloat = 84
 }
 
 private final class ChromeProbeView: NSView {

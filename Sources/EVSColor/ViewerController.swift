@@ -77,8 +77,15 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     private var targetHeight: Double = 0
     private var maskGrabOffset = CGSize.zero
 
-    /// The neutral surround of the picture (#0B0B0B), darker than the panels around it.
-    static let background: Float = 11.0 / 255.0
+    /// The neutral surround of the picture, darker than the panels around it: #0B0B0B
+    /// on screen. The view is tagged Rec.709, whose curve is not sRGB's near black, so
+    /// the sRGB value is converted to the Rec.709 value that displays as it.
+    static let background: Float = {
+        let srgb = 11.0 / 255.0
+        let linear = srgb <= 0.04045 ? srgb / 12.92 : pow((srgb + 0.055) / 1.055, 2.4)
+        let rec709 = linear < 0.018 ? 4.5 * linear : 1.099 * pow(linear, 0.45) - 0.099
+        return Float(rec709)
+    }()
 
     override init() {
         super.init()

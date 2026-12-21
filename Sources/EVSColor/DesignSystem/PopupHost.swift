@@ -244,7 +244,7 @@ struct EVSMenuPanel: View {
             }
         }
         .frame(width: width, height: Self.height(of: items), alignment: .top)
-        .raisedSurface(radius: Theme.Radius.menu)
+        .raisedSurface(radius: Theme.Radius.surface)
     }
 
     private func rows(hasChecks: Bool) -> some View {
@@ -263,25 +263,25 @@ struct EVSMenuPanel: View {
             Rectangle()
                 .fill(Theme.Palette.surfaceRaised)
                 .frame(height: 1)
-                .padding(.vertical, 4)
-                .padding(.horizontal, 6)
+                .padding(.vertical, Theme.Space.x1)
+                .padding(.horizontal, Theme.Space.x2)
         case .caption:
             Text(item.title)
                 .font(Theme.Typography.small)
                 .foregroundStyle(Theme.Palette.textQuiet)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, Theme.Space.x2)
                 .frame(height: item.height)
         case .action:
             let isHighlighted = highlighted == index && item.isEnabled
-            HStack(spacing: 6) {
+            HStack(spacing: Theme.Space.x2) {
                 if hasChecks {
                     // The slot is kept for every row, so titles line up whether ticked or not.
                     Image(systemName: "checkmark")
                         .font(.system(size: 10, weight: .semibold))
                         .opacity(item.isSelected ? 1 : 0)
-                        .frame(width: 14)
+                        .frame(width: Theme.Space.x3)
                 }
                 Text(item.title)
                     .font(Theme.Typography.body)
@@ -292,9 +292,10 @@ struct EVSMenuPanel: View {
                     Button {
                         onTrailing(index)
                     } label: {
+                        // The whole end of the row is the target.
                         Image(systemName: icon)
                             .font(.system(size: 11, weight: .medium))
-                            .frame(width: 22, height: 22)
+                            .frame(width: item.height, height: item.height)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -304,12 +305,12 @@ struct EVSMenuPanel: View {
                 }
             }
             .foregroundStyle(!item.isEnabled ? Theme.Palette.textDisabled : item.isDestructive ? Theme.Palette.negative : Theme.Palette.textPrimary)
-            .padding(.leading, 8)
-            .padding(.trailing, item.trailingAction != nil ? 3 : 8)
+            .padding(.leading, Theme.Space.x2)
+            .padding(.trailing, item.trailingAction != nil ? 0 : Theme.Space.x2)
             .frame(height: item.height)
             // Row radius plus the panel's padding equals the panel's radius.
             .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.menu - Self.padding, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.surface - Self.padding, style: .continuous)
                     .fill(isHighlighted ? Theme.Palette.hover : Color.clear)
             )
             .contentShape(Rectangle())
@@ -404,18 +405,21 @@ private struct TipView: View {
 
     var body: some View {
         let estimatedWidth = CGFloat(tip.text.count) * 6.2 + 16
-        let height: CGFloat = 22
-        let fitsBelow = tip.anchor.maxY + 6 + height <= container.height - 4
-        let y = fitsBelow ? tip.anchor.maxY + 6 + height / 2 : tip.anchor.minY - 6 - height / 2
-        let x = min(max(estimatedWidth / 2 + 6, tip.anchor.midX), max(estimatedWidth / 2 + 6, container.width - estimatedWidth / 2 - 6))
+        let height = EVSTipLabel.height
+        let gap = Theme.Space.x2
+        let fitsBelow = tip.anchor.maxY + gap + height <= container.height - gap
+        let y = fitsBelow ? tip.anchor.maxY + gap + height / 2 : tip.anchor.minY - gap - height / 2
+        let x = min(max(estimatedWidth / 2 + gap, tip.anchor.midX), max(estimatedWidth / 2 + gap, container.width - estimatedWidth / 2 - gap))
         EVSTipLabel(text: tip.text)
             .position(x: x, y: y)
     }
 }
 
-/// The tooltip itself: a light pill with dark text, the reverse of the interface.
+/// The tooltip itself: a light label with dark text, the reverse of the interface.
 struct EVSTipLabel: View {
     let text: String
+
+    static let height: CGFloat = 24
 
     var body: some View {
         Text(text)
@@ -423,8 +427,8 @@ struct EVSTipLabel: View {
             .foregroundStyle(Theme.Palette.onActive)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 8)
-            .frame(height: 22)
+            .padding(.horizontal, Theme.Space.x2)
+            .frame(height: Self.height)
             .background(RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous).fill(Theme.Palette.active))
             .shadow(color: Color.black.opacity(0.35), radius: 6, x: 0, y: 3)
     }
@@ -487,11 +491,11 @@ struct EVSDropdown: View {
     var body: some View {
         MenuAnchor(items: items) { open in
             Button(action: open) {
-                HStack(spacing: 6) {
+                HStack(spacing: 0) {
                     Text(title)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Spacer(minLength: Theme.Space.x1)
+                    Spacer(minLength: Theme.Space.x2)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Theme.Palette.textQuiet)

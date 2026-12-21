@@ -32,7 +32,7 @@ struct ExportDialog: View {
                 .buttonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true))
                 .keyboardShortcut(.defaultAction)
             }
-            .padding(.top, Theme.Space.x1)
+            .padding(.top, Theme.Space.x2)
         }
     }
 
@@ -115,7 +115,7 @@ private struct DialogField<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Theme.Space.x2) {
             Text(title)
                 .font(Theme.Typography.label)
                 .foregroundStyle(isEnabled ? Theme.Palette.textTertiary : Theme.Palette.textDisabled)

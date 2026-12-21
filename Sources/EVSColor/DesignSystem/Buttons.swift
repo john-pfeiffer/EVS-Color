@@ -33,8 +33,8 @@ struct EVSButtonStyle: ButtonStyle {
             }
         }
 
-        /// Small buttons sit inside rows and toasts, close to a rounded edge, so their
-        /// corners are tighter to stay concentric with it.
+        /// Small buttons sit inside rows and notices, four points from a rounded edge:
+        /// their radius plus that gap is the radius of what holds them.
         var radius: CGFloat {
             self == .small ? Theme.Radius.inner : Theme.Radius.control
         }
@@ -210,8 +210,7 @@ private struct EVSFieldButtonBody: View {
         configuration.label
             .font(Theme.Typography.body)
             .foregroundStyle(isEnabled ? Theme.Palette.textPrimary : Theme.Palette.textDisabled)
-            .padding(.leading, 10)
-            .padding(.trailing, 8)
+            .padding(.horizontal, Theme.Space.x2)
             .frame(height: Theme.Size.control)
             .background(shape.fill(pressed ? Theme.Palette.surfaceBright : hovered ? Theme.Palette.surfaceRaised : Theme.Palette.surface))
             .overlay {

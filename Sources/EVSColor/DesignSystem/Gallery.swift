@@ -25,14 +25,14 @@ struct GalleryView: View {
         }
         .background(Theme.Palette.background)
         .overlay(PopupLayer(center: PopupCenter.shared))
-        .background(WindowChrome(barHeight: Theme.Size.topBar, isFullScreen: $isFullScreen))
+        .background(WindowChrome(barHeight: Theme.Size.bar, isFullScreen: $isFullScreen))
         .ignoresSafeArea()
         .frame(minWidth: 940, minHeight: 600)
         .focusEffectDisabled()
     }
 
     private var topBar: some View {
-        HStack(spacing: Theme.Space.x3) {
+        HStack(spacing: Theme.Space.x2) {
             Text("Components")
                 .font(Theme.Typography.title)
                 .foregroundStyle(Theme.Palette.textPrimary)
@@ -40,11 +40,12 @@ struct GalleryView: View {
                 selection: $page,
                 options: [(value: 1, title: "Basics"), (value: 2, title: "Controls"), (value: 3, title: "Overlays")])
                 .frame(width: 264)
+                .padding(.leading, Theme.Space.x1)
             Spacer(minLength: Theme.Space.x4)
             EVSIconButton(systemName: "circle.lefthalf.filled", label: "Show original", tooltip: "Show original  \\") {}
             MenuAnchor(alignTrailing: true, minWidth: 200, items: { GalleryOverlays.menuItems }) { open in
                 Button(action: open) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Theme.Space.x1) {
                         Text("Presets")
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9, weight: .semibold))
@@ -57,8 +58,8 @@ struct GalleryView: View {
                 .buttonStyle(EVSButtonStyle(kind: .primary, pressScale: true))
         }
         .padding(.leading, isFullScreen ? Theme.Space.x4 : WindowChrome.buttonsWidth)
-        .padding(.trailing, Theme.Space.x3)
-        .frame(height: Theme.Size.topBar)
+        .padding(.trailing, Theme.Space.x2)
+        .frame(height: Theme.Size.bar)
         .background(WindowDragArea())
         .hairline(.bottom)
     }
@@ -87,7 +88,7 @@ private struct Sample<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Theme.Space.x2) {
             content()
                 .environment(\.forcedInteraction, forced)
                 .disabled(disabled)
@@ -241,7 +242,7 @@ private struct Swatch: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Theme.Space.x1) {
             shape
                 .fill(color)
                 .frame(width: 84, height: 36)
@@ -446,28 +447,12 @@ struct GalleryOverlays: View {
                         EVSTipLabel(text: "Show original  \\")
                     }
                 }
-                GallerySection(title: "Toast") {
-                    ToastContainer {
-                        HStack(spacing: Theme.Space.x3) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Export finished")
-                                    .font(Theme.Typography.label)
-                                    .foregroundStyle(Theme.Palette.textPrimary)
-                                Text("DSCF0412 graded.mov")
-                                    .font(Theme.Typography.small)
-                                    .foregroundStyle(Theme.Palette.textTertiary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            Spacer(minLength: Theme.Space.x2)
-                            Button("Show in Finder") {}
-                                .buttonStyle(EVSButtonStyle(kind: .secondary, size: .small))
-                            EVSIconButton(systemName: "xmark", label: "Dismiss", size: 24, glyphSize: 10) {}
-                        }
-                        .padding(.leading, Theme.Space.x3)
-                        .padding(.trailing, Theme.Space.x2)
-                        .padding(.vertical, Theme.Space.x2)
-                        .frame(width: 340)
+                GallerySection(title: "Notices") {
+                    VStack(alignment: .leading, spacing: Theme.Space.x3) {
+                        EVSToast(message: "Exported DSCF0412 graded.mov", actionTitle: "Show in Finder")
+                        EVSToast(message: "Exported A very long file name straight off the camera card 2026-12-21 graded.mov",
+                                 actionTitle: "Show in Finder")
+                        EVSProgressNotice(message: "Exporting DSCF0412 graded.mov", fraction: 0.43)
                     }
                 }
             }
@@ -497,7 +482,7 @@ struct GalleryOverlays: View {
                     }
                 }
                 .frame(width: 480, height: 320)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.surface, style: .continuous))
             }
         }
     }

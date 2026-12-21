@@ -41,8 +41,8 @@ enum InspectorTab: String, CaseIterable, Identifiable {
 /// A short notice shown over the viewer, with at most one action.
 struct ToastMessage: Identifiable {
     let id = UUID()
-    var title: String
-    var detail = ""
+    /// One line. A file name in it may be cut in the middle to fit.
+    var text: String
     var actionTitle: String?
     var action: (() -> Void)?
 }
@@ -657,7 +657,7 @@ final class AppModel: ObservableObject {
     func deletePreset(_ preset: Preset) {
         presets.removeAll { $0.id == preset.id }
         library.save(presets, to: "presets.json")
-        showToast(ToastMessage(title: "Preset deleted", detail: preset.name, actionTitle: "Undo", action: { [weak self] in
+        showToast(ToastMessage(text: "Deleted preset \u{201C}\(preset.name)\u{201D}", actionTitle: "Undo", action: { [weak self] in
             self?.restorePreset(preset)
         }))
     }
@@ -697,7 +697,7 @@ final class AppModel: ObservableObject {
 
     private func exportFinished(_ destination: URL) {
         showToast(ToastMessage(
-            title: "Export finished", detail: destination.lastPathComponent, actionTitle: "Show in Finder",
+            text: "Exported \(destination.lastPathComponent)", actionTitle: "Show in Finder",
             action: { NSWorkspace.shared.activateFileViewerSelecting([destination]) }), for: 12)
     }
 

@@ -29,7 +29,7 @@ struct EVSSlider: View {
     }
 
     private var handleSize: CGFloat { compact ? 10 : 12 }
-    private var haloSize: CGFloat { handleSize + 10 }
+    private var haloSize: CGFloat { handleSize + 8 }
     private let trackHeight: CGFloat = 2
 
     var body: some View {
