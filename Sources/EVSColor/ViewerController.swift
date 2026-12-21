@@ -40,6 +40,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     private var photoLoader: PhotoLoader?
     private var blank: MTLTexture?
     private weak var view: MTKView?
+    private var presentsNow = false
     weak var model: AppModel?
     weak var player: PlayerController?
 
@@ -205,6 +206,22 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         dirty = true
     }
 
+    /// Draws a frame and has it on screen with the window's current layout, instead of
+    /// at the display's next refresh. For the moments when macOS takes a picture of the
+    /// window to animate, going into and out of full screen: a frame drawn for the old
+    /// layout would be stretched to the new one for the length of the transition.
+    func drawNow() {
+        guard let view, let layer = view.layer as? CAMetalLayer else { return }
+        dirty = true
+        presentsNow = true
+        layer.presentsWithTransaction = true
+        view.draw()
+        DispatchQueue.main.async { [weak self, weak layer] in
+            layer?.presentsWithTransaction = false
+            self?.presentsNow = false
+        }
+    }
+
     func draw(in view: MTKView) {
         guard let renderer, let blank else { return }
         let now = CACurrentMediaTime()
@@ -288,8 +305,15 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
                 withExtendedLifetime(keepAlive) {}
             }
         }
-        commandBuffer.present(drawable)
-        commandBuffer.commit()
+        if presentsNow {
+            // On screen together with the layout around it, not a refresh later.
+            commandBuffer.commit()
+            commandBuffer.waitUntilScheduled()
+            drawable.present()
+        } else {
+            commandBuffer.present(drawable)
+            commandBuffer.commit()
+        }
         dirty = false
         let finished = CACurrentMediaTime()
         InteractionMeter.shared.noteFrame(preparing: finished - now, waited: settingsChangedAt.map { finished - $0 })

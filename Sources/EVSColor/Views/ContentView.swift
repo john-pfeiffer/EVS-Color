@@ -98,6 +98,8 @@ struct ContentView: View {
         .overlay(PopupLayer(center: PopupCenter.shared))
         .background(WindowChrome(barHeight: Theme.Size.bar, leadingInset: $barInset, onFullScreen: { [model] in
             model.setFullScreen($0)
+        }, onArranged: { [model] in
+            model.viewer.drawNow()
         }))
         .ignoresSafeArea()
         .frame(minWidth: 940, minHeight: 600)

@@ -14,9 +14,12 @@ struct WindowChrome: NSViewRepresentable {
     @Binding var leadingInset: CGFloat
     /// Told as soon as the window starts to enter or leave full screen.
     var onFullScreen: (Bool) -> Void = { _ in }
+    /// Called during that transition each time the window has been laid out afresh,
+    /// for anything that draws itself and must be redrawn there and then.
+    var onArranged: () -> Void = {}
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(barHeight: barHeight, leadingInset: $leadingInset, onFullScreen: onFullScreen)
+        Coordinator(barHeight: barHeight, leadingInset: $leadingInset, onFullScreen: onFullScreen, onArranged: onArranged)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -35,17 +38,23 @@ struct WindowChrome: NSViewRepresentable {
         private let barHeight: CGFloat
         private let leadingInset: Binding<CGFloat>
         private let onFullScreen: (Bool) -> Void
+        private let onArranged: () -> Void
         private weak var window: NSWindow?
         private var observers: [NSObjectProtocol] = []
         private var watched: [ObjectIdentifier] = []
         private var isLayingOut = false
         private var correctionsThisTurn = 0
         private var windowedInset = WindowChrome.defaultInset
+        private var isInTransition = false
 
-        init(barHeight: CGFloat, leadingInset: Binding<CGFloat>, onFullScreen: @escaping (Bool) -> Void) {
+        init(
+            barHeight: CGFloat, leadingInset: Binding<CGFloat>,
+            onFullScreen: @escaping (Bool) -> Void, onArranged: @escaping () -> Void
+        ) {
             self.barHeight = barHeight
             self.leadingInset = leadingInset
             self.onFullScreen = onFullScreen
+            self.onArranged = onArranged
         }
 
         func attach(to window: NSWindow?) {
@@ -74,6 +83,14 @@ struct WindowChrome: NSViewRepresentable {
                 }
                 observers.append(observer)
             }
+            let resized = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: nil) { [weak self] _ in
+                guard Thread.isMainThread else { return }
+                MainActor.assumeIsolated {
+                    guard let self, self.isInTransition else { return }
+                    self.arrangeNow()
+                }
+            }
+            observers.append(resized)
             // The layout changes as the transition starts, so the window arrives in
             // full screen, or back from it, already arranged.
             let transitions: [(Notification.Name, Bool, Bool)] = [
@@ -107,14 +124,22 @@ struct WindowChrome: NSViewRepresentable {
 
         private func fullScreenChanged(to fullScreen: Bool, isStart: Bool) {
             onFullScreen(fullScreen)
-            guard isStart, let window else { return }
+            isInTransition = isStart
+            guard isStart else { return }
             // In full screen there are no window buttons for the top bar to clear.
             leadingInset.wrappedValue = fullScreen ? Theme.Space.x4 : windowedInset
-            // macOS takes its pictures of the window for the transition straight after
-            // this, so the new arrangement has to be drawn now, not on the next turn.
-            window.contentView?.layoutSubtreeIfNeeded()
-            window.displayIfNeeded()
+            arrangeNow()
             chromeLog.debug("full screen \(fullScreen ? "entering" : "leaving", privacy: .public)")
+        }
+
+        /// macOS takes its pictures of the window for the transition straight after the
+        /// notification, and again once it has resized the window. Each time the new
+        /// arrangement has to be drawn already, not on the next turn of the run loop.
+        private func arrangeNow() {
+            guard let window else { return }
+            window.contentView?.layoutSubtreeIfNeeded()
+            onArranged()
+            window.displayIfNeeded()
         }
 
         /// The notifications above do not cover every time AppKit lays the title bar out:
