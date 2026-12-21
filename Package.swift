@@ -10,6 +10,8 @@ var products: [Product] = [
 var targets: [Target] = [
     .target(name: "EVSColorCore"),
     .testTarget(name: "EVSColorCoreTests", dependencies: ["EVSColorCore"]),
+    // Development tool: runs the CPU reference grade over an image file.
+    .executableTarget(name: "evs-ref", dependencies: ["EVSColorCore"]),
 ]
 
 #if os(macOS)
