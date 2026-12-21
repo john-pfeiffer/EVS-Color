@@ -60,6 +60,16 @@ The window has the picture on the left and the controls on the right, in three t
    there it is converted to AAC. When the export finishes, a notice over the picture
    offers **Show in Finder**.
 
+**Focus mode.** Click the green full-screen button (or choose **View › Focus Mode**,
+⇧⌘F) and the picture takes the whole screen, with nothing around it. The controls
+wait at the edges: move the pointer to the right edge for the inspector, or to the
+bottom edge for the transport and the strip of files. They slide in over the picture
+and leave a moment after the pointer does. The top edge is the Mac's own menu bar.
+To keep the panels in view in full screen, choose **View › Focus Mode** again; the
+app remembers which you prefer. Esc returns to the window.
+
+![Focus mode: the picture alone, with the inspector brought in from the right edge](Docs/screenshot-focus.png)
+
 **Sliders.** Drag to change, hold Shift while dragging for fine steps, and
 double-click the slider, its name or its value to reset it. A slider that goes both
 ways fills from its neutral point, so the changed ones stand out. Each section's
@@ -76,6 +86,8 @@ LUTs you import are copied into the app's library and stay available. Dropping a
 | ← / → | Previous or next frame |
 | Hold `\` | Show the original |
 | ⌘0 / ⌘1 | Fit the picture / one image pixel per screen pixel |
+| ⇧⌘F | Focus mode: full screen with only the picture; in full screen, hide or show the panels |
+| Esc | Leave full screen |
 | Scroll wheel, pinch | Zoom (with a trackpad, ⌘-scroll zooms and plain scroll pans) |
 | Double-click the picture | Switch between fit and 100% |
 | Double-click a slider | Reset that slider |
@@ -99,7 +111,9 @@ LUTs you import are copied into the app's library and stay available. Dropping a
 ## The interface
 
 The window is drawn by the app itself rather than with standard macOS controls, in
-one dark, neutral theme so that nothing coloured sits next to the picture. Its
+one dark, neutral theme so that nothing coloured sits next to the picture. The panels
+and the white controls carry a fine, still grain; the picture and the dark surround
+next to it carry none. Its
 palette, spacing and proportions follow the dark theme of
 [Base](https://github.com/uber/baseweb), Uber's open-source design system (MIT
 licence). The details, such as states, motion, alignment and how corners nest, were
@@ -146,6 +160,15 @@ open "build/EVS Color.app" --args -gallery 1
 
 The GitHub build also launches the packaged app on the sample media and drives it
 with real mouse and keyboard input: it drags a slider and a mask handle and checks
-the saved grade, walks the controls with Tab, exports a video and a photo through
-the interface, and takes screenshots throughout. Those are in the run's
-`screenshots` artifact.
+the saved grade, walks the controls with Tab, goes in and out of focus mode, exports
+a video and a photo through the interface, and takes screenshots throughout. Those
+are in the run's `screenshots` artifact.
+
+The app times every drag itself: how long the main thread is busy each time it
+wakes, how long a frame takes to prepare, and how long a change waits before it is
+drawn. The figures go to the system log at debug level, and the GitHub build prints
+them for a long drag on a photo and on a video:
+
+```bash
+log stream --level debug --predicate 'subsystem == "com.evs.color"'
+```

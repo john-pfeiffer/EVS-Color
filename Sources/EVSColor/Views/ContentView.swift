@@ -119,11 +119,25 @@ final class EdgeReveal: ObservableObject {
     @Published private(set) var isShown = false
     private var overEdge = false
     private var overPanel = false
+    private var arriving: Task<Void, Never>?
     private var leaving: Task<Void, Never>?
 
+    /// The pointer has to rest at the edge for a moment, so brushing past it does not
+    /// bring the panel in, and a drag that runs into the edge is not a request for it.
     func pointer(overEdge: Bool) {
         self.overEdge = overEdge
-        update()
+        arriving?.cancel()
+        arriving = nil
+        guard overEdge, !isShown else {
+            update()
+            return
+        }
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        arriving = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled, let self, self.overEdge else { return }
+            self.update()
+        }
     }
 
     func pointer(overPanel: Bool) {
@@ -132,6 +146,8 @@ final class EdgeReveal: ObservableObject {
     }
 
     func reset() {
+        arriving?.cancel()
+        arriving = nil
         leaving?.cancel()
         leaving = nil
         overEdge = false
@@ -177,7 +193,7 @@ private struct EdgeZone: View {
     let edge: Edge
     let onHover: (Bool) -> Void
 
-    private static let depth: CGFloat = 4
+    private static let depth: CGFloat = 6
 
     var body: some View {
         Color.clear
@@ -190,7 +206,7 @@ private struct EdgeZone: View {
 
 /// Slides a panel off its edge, fading as it goes, when it is not shown. Out of view, it
 /// cannot be clicked or reached with Tab. With Reduce Motion on, it does not slide: it
-/// fades in where it belongs, and leaves at once.
+/// stays where it belongs and only fades, in and out.
 private struct EdgePanel: ViewModifier {
     let shown: Bool
     let edge: Edge
@@ -199,15 +215,16 @@ private struct EdgePanel: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let away = shown ? 0 : distance
+        let away = shown || reduceMotion ? 0 : distance
         let curve = shown ? Theme.Motion.enter : Theme.Motion.exit
         content
             .allowsHitTesting(shown)
+            .accessibilityHidden(!shown)
             .environment(\.isBehindModal, behindModal || !shown)
             .offset(
                 x: edge == .trailing ? away : edge == .leading ? -away : 0,
                 y: edge == .bottom ? away : edge == .top ? -away : 0)
-            .animation(reduceMotion ? nil : curve, value: shown)
+            .animation(curve, value: shown)
             .opacity(shown ? 1 : 0)
             .animation(curve, value: shown)
     }

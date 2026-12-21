@@ -95,6 +95,8 @@ struct WindowChrome: NSViewRepresentable {
                 }
             }
             chromeLog.debug("window chrome attached")
+            let reducesMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            chromeLog.debug("reduce motion is \(reducesMotion ? "on" : "off", privacy: .public)")
             layout()
             DispatchQueue.main.async { [weak self] in
                 self?.layout()

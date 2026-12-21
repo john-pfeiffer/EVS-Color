@@ -144,6 +144,9 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.set(hidesPanelsInFullScreen, forKey: "hidesPanelsInFullScreen")
             pushOverlay()
             viewer.fillsView = isFocusMode
+            if !isFocusMode {
+                retireFocusHint()
+            }
         }
     }
 
@@ -190,6 +193,7 @@ final class AppModel: ObservableObject {
     private var exporter: VideoExporter?
     private var keyMonitor: Any?
     private var toastTask: Task<Void, Never>?
+    private var focusHint: UUID?
 
     static let shared = AppModel()
 
@@ -245,6 +249,8 @@ final class AppModel: ObservableObject {
         viewer.fillsView = isFocusMode
         if isFocusMode {
             showFocusHint()
+        } else {
+            retireFocusHint()
         }
     }
 
@@ -264,9 +270,19 @@ final class AppModel: ObservableObject {
         let shown = UserDefaults.standard.integer(forKey: "focusHintsShown")
         guard shown < 3 else { return }
         UserDefaults.standard.set(shown + 1, forKey: "focusHintsShown")
-        showToast(ToastMessage(text: "Controls are at the screen edges", actionTitle: "Show panels", action: { [weak self] in
+        let hint = ToastMessage(text: "Controls are at the screen edges", actionTitle: "Show panels", action: { [weak self] in
             self?.hidesPanelsInFullScreen = false
-        }), for: 8)
+        })
+        focusHint = hint.id
+        showToast(hint, for: 8)
+    }
+
+    /// The hint is about focus mode only: it goes as soon as the panels are back.
+    private func retireFocusHint() {
+        if let focusHint, toast?.id == focusHint {
+            dismissToast()
+        }
+        focusHint = nil
     }
 
     /// A dialog is open over the window.

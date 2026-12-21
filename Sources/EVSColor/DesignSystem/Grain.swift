@@ -12,12 +12,17 @@ enum Grain {
         case onLight
     }
 
+    /// `defaults write com.evs.color grain -bool NO` turns the grain off, which is how its
+    /// cost is measured: the same drag timed with and without it.
+    static let isOn = UserDefaults.standard.object(forKey: "grain") as? Bool ?? true
+
     private static let side = 256
     private static let lightSpecks = tile(white: true, mean: 0.016, deviation: 0.010, seed: 0x9E37_79B9_7F4A_7C15)
     private static let darkSpecks = tile(white: false, mean: 0.024, deviation: 0.014, seed: 0xD1B5_4A32_D192_ED03)
 
     static func image(for tone: Tone) -> CGImage? {
-        tone == .onDark ? lightSpecks : darkSpecks
+        guard isOn else { return nil }
+        return tone == .onDark ? lightSpecks : darkSpecks
     }
 
     /// One tile of specks: white or black, each with its own small opacity drawn from a

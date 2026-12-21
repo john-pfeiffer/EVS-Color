@@ -17,7 +17,16 @@ LONG_NAME="A very long file name straight off the camera card 2026-12-21 14.32.0
 LONG_LUT="XT4_FLog_FGamut_to_WDR_BT.709_33grid_V.1.01 (my tweaked copy)"
 mkdir -p "$OUT" "$SUPPORT/LUTs"
 
-# The app's own debug messages about its window buttons, for the count at the end.
+# Motion is judged with the system's Reduce Motion setting off, and once more with it on
+# near the end. What the runner had it set to is reported, then put back.
+MOTION_DEFAULT="$(defaults read com.apple.universalaccess reduceMotion 2>/dev/null || echo unset)"
+defaults write com.apple.universalaccess reduceMotion -bool false 2>/dev/null \
+  || echo "note: could not switch Reduce Motion off"
+# The app is stopped abruptly between steps; it must not reopen the way it was left
+# (in full screen, for one).
+defaults write com.evs.color NSQuitAlwaysKeepsWindows -bool false
+
+# The app's own debug messages, for the figures at the end.
 log stream --level debug --style compact --predicate 'subsystem == "com.evs.color"' > "$OUT/window.log" 2>&1 &
 LOG_STREAM=$!
 
@@ -147,7 +156,7 @@ KEY_ESCAPE='tell application "System Events" to key code 53'
 KEY_DOWN='tell application "System Events" to key code 125'
 
 launch() {
-  open "$APP" --args "$@"
+  open "$APP" --args -ApplePersistenceIgnoreState YES "$@"
   sleep 6
   resize "$WIN_W" "$WIN_H"
 }
@@ -445,6 +454,11 @@ seed movie "$VIDEO_GRADE"
 launch -inspectorTab grade
 speed_drag
 quit_app
+# And once more on the photo with the interface's grain switched off, to see what it costs.
+seed photo "$PHOTO_GRADE"
+launch -inspectorTab grade -grain NO
+speed_drag
+quit_app
 
 # ---- Focus mode: full screen shows the picture alone, and the panels come in from the
 # right and bottom edges of the screen. In full screen the window starts at the screen's
@@ -502,10 +516,10 @@ echo "::notice title=Focus mode::a slider dragged in the inspector brought in fr
 # The same on video, recorded: into full screen, each panel in and out, and back.
 seed movie "$VIDEO_GRADE"
 launch -inspectorTab grade
-screencapture -x -v -V 13 "$OUT/motion-focus.mov" &
+screencapture -x -v -V 15 "$OUT/motion-focus.mov" &
 RECORDER=$!
-( sleep 24; kill "$RECORDER" 2>/dev/null ) &
-sleep 1.5
+( sleep 26; kill "$RECORDER" 2>/dev/null ) &
+sleep 2
 enter_full_screen 3
 full_screen_frame
 POINTER_PAUSE=0 pointer move $(( CUR_W - 1 )) 400
@@ -546,9 +560,8 @@ if defaults write com.apple.universalaccess reduceMotion -bool true 2>/dev/null;
   wait "$RECORDER" || echo "note: the screen recording did not finish cleanly"
   quit_app
   defaults write com.apple.universalaccess reduceMotion -bool false
-  echo "::notice title=Reduce Motion::recorded with the system setting on (it read back as $(defaults read com.apple.universalaccess reduceMotion 2>/dev/null) afterwards)"
 else
-  echo "::notice title=Reduce Motion::not checked: the runner refused the system setting"
+  echo "note: the runner refused the Reduce Motion setting"
 fi
 
 # ---- Nothing open.
@@ -562,14 +575,24 @@ quit_app
 
 sleep 2
 kill "$LOG_STREAM" 2>/dev/null
-grep -o 'drag: .*' "$OUT/window.log" | while read -r line; do
-  case "$line" in
-    "drag: "[0-9][0-9]*) echo "::notice title=Speed of a drag::$line" ;;
-  esac
-done
-grep -o 'first picture [0-9]* ms' "$OUT/window.log" | awk '
+# GitHub shows only ten notices from one step, so the app's own figures share two.
+# The three timed drags are the only ones with this many steps, and come in this order.
+SPEED_LABELS=("photo" "video" "photo with the grain switched off")
+SPEED_INDEX=0
+SPEED=""
+while read -r line; do
+  SPEED="$SPEED${SPEED:+%0A}${SPEED_LABELS[$SPEED_INDEX]:-other}: $line"
+  SPEED_INDEX=$(( SPEED_INDEX + 1 ))
+done < <(grep -o 'drag: [89][0-9] changes.*' "$OUT/window.log")
+echo "::notice title=Speed of a drag::${SPEED:-no timed drag was logged}"
+LAUNCHES="$(grep -o 'first picture [0-9]* ms' "$OUT/window.log" | awk '
   { n += 1; s += $3; if (min == "" || $3 < min) min = $3; if ($3 > max) max = $3 }
-  END { if (n) printf "::notice title=Launch to first picture::%d launches: fastest %d ms, mean %d ms, slowest %d ms\n", n, min, s / n, max }'
-echo "::notice title=Window buttons::the window was set up $(grep -c 'window chrome attached' "$OUT/window.log") times; macOS moved its buttons and the app put them back $(grep -c 'window buttons put back' "$OUT/window.log") times"
+  END { if (n) printf "%d launches to a first picture: fastest %d ms, mean %d ms, slowest %d ms", n, min, s / n, max }')"
+if [ "$MOTION_DEFAULT" = unset ]; then
+  defaults delete com.apple.universalaccess reduceMotion 2>/dev/null
+else
+  defaults write com.apple.universalaccess reduceMotion -bool "$MOTION_DEFAULT" 2>/dev/null
+fi
+echo "::notice title=From the app's log::${LAUNCHES:-no launch was timed}%0Awindow set up $(grep -c 'window chrome attached' "$OUT/window.log") times; macOS moved its buttons and the app put them back $(grep -c 'window buttons put back' "$OUT/window.log") times%0AReduce Motion: the runner came with it set to '$MOTION_DEFAULT'; the app saw it off $(grep -c 'reduce motion is off' "$OUT/window.log") times and on $(grep -c 'reduce motion is on' "$OUT/window.log") times"
 
 ls -la "$OUT"

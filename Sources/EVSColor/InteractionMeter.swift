@@ -21,6 +21,8 @@ final class InteractionMeter {
     private var waits: [Double] = []
     private var changes = 0
     private var began: CFTimeInterval = 0
+    private var worstTurn = 0.0
+    private var worstTurnAt = 0.0
 
     private var sawFirstPicture = false
 
@@ -42,6 +44,8 @@ final class InteractionMeter {
         waits = []
         changes = 0
         wokeAt = 0
+        worstTurn = 0
+        worstTurnAt = 0
         began = CACurrentMediaTime()
         // After everything else that runs before the loop sleeps, Core Animation's
         // commit included, so a turn covers all the work one wake-up caused.
@@ -60,7 +64,12 @@ final class InteractionMeter {
         if activity == .afterWaiting {
             wokeAt = now
         } else if wokeAt > 0 {
-            turns.append(now - wokeAt)
+            let turn = now - wokeAt
+            turns.append(turn)
+            if turn > worstTurn {
+                worstTurn = turn
+                worstTurnAt = wokeAt - began
+            }
             wokeAt = 0
         }
     }
@@ -97,10 +106,12 @@ final class InteractionMeter {
         let frameWorst = Self.worst(frames)
         let waitMean = Self.mean(waits)
         let waitWorst = Self.worst(waits)
+        let worstAt = worstTurnAt * 1000
         log.debug("""
             drag: \(changeCount) changes in \(milliseconds, format: .fixed(precision: 0)) ms; \
             main thread per wake-up: mean \(turnMean, format: .fixed(precision: 2)) ms, \
-            worst \(turnWorst, format: .fixed(precision: 2)) ms over \(turnCount) wake-ups; \
+            worst \(turnWorst, format: .fixed(precision: 2)) ms (\(worstAt, format: .fixed(precision: 0)) ms in) \
+            over \(turnCount) wake-ups; \
             frames: \(frameCount), preparing mean \(frameMean, format: .fixed(precision: 2)) ms, \
             worst \(frameWorst, format: .fixed(precision: 2)) ms; \
             change to frame: mean \(waitMean, format: .fixed(precision: 2)) ms, \
