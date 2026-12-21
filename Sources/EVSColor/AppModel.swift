@@ -194,6 +194,7 @@ final class AppModel: ObservableObject {
     private var keyMonitor: Any?
     private var toastTask: Task<Void, Never>?
     private var focusHint: UUID?
+    private var focusHintTask: Task<Void, Never>?
 
     static let shared = AppModel()
 
@@ -241,14 +242,26 @@ final class AppModel: ObservableObject {
     /// The window reports that it is entering or leaving full screen.
     func setFullScreen(_ fullScreen: Bool) {
         guard fullScreen != isFullScreen else { return }
-        isFullScreen = fullScreen
-        if !fullScreen {
-            isInspectorRevealed = false
+        // Nothing slides here: macOS animates the whole window from one arrangement
+        // to the other, and needs the new one in place before it starts.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            isFullScreen = fullScreen
+            if !fullScreen {
+                isInspectorRevealed = false
+            }
         }
         pushOverlay()
         viewer.fillsView = isFocusMode
+        focusHintTask?.cancel()
         if isFocusMode {
-            showFocusHint()
+            // Once the window has arrived, so the hint is seen coming in.
+            focusHintTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                guard !Task.isCancelled, let self, self.isFocusMode else { return }
+                self.showFocusHint()
+            }
         } else {
             retireFocusHint()
         }

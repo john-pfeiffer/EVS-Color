@@ -147,9 +147,11 @@ private struct MediaCell: View {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture {
+        // Chosen as the mouse button goes down, the way a selection is in Finder or
+        // Photos. The remove button inside keeps its own click.
+        .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
             model.select(item.id)
-        }
+        })
         .onPreferenceChange(ButtonFocusWithin.self) { removeFocus.wrappedValue = $0 }
         .focusable(!behindModal, interactions: .activate)
         .focused($cellFocused)

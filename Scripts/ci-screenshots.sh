@@ -460,6 +460,37 @@ launch -inspectorTab grade -grain NO
 speed_drag
 quit_app
 
+# ---- On the press: a menu opens and a thumbnail is chosen as the mouse button goes down,
+# before it comes back up. A thumbnail's remove button must not also choose that file.
+session_now() {
+  python3 - "$SUPPORT" <<'PY'
+import json, os, sys
+s = json.load(open(os.path.join(sys.argv[1], "session.json")))
+print("%s selected, %d files" % (os.path.basename(s.get("selected") or "nothing")[:22], len(s.get("files", []))))
+PY
+}
+seed long '{}'
+launch -inspectorTab grade
+pointer down "$PRESETS_X" "$BAR_Y"
+capture_pointer p1-menu-while-pressed
+pointer up "$PRESETS_X" "$BAR_Y"
+capture p2-menu-after-release
+press "$KEY_ESCAPE" 1
+# Pictures are 96 wide and 108 apart, the first 16 from the left; their remove buttons
+# sit in the top right corner.
+THUMB_Y=$(( CUR_H - 57 ))
+pointer down 64 "$THUMB_Y"
+PRESSED="$(session_now)"
+capture_pointer p3-thumbnail-while-pressed
+pointer up 64 "$THUMB_Y"
+pointer move 208 $(( CUR_H - 72 ))
+capture_pointer p4-remove-hover
+pointer click 208 $(( CUR_H - 72 ))
+sleep 1
+echo "::notice title=On the press::with the button still down on the first thumbnail: $PRESSED (expected sample-flog.mov, 3 files); after its neighbour's remove button: $(session_now) (expected sample-flog.mov, 2 files)"
+capture p5-after-remove
+quit_app
+
 # ---- Focus mode: full screen shows the picture alone, and the panels come in from the
 # right and bottom edges of the screen. In full screen the window starts at the screen's
 # top-left corner.
@@ -516,9 +547,9 @@ echo "::notice title=Focus mode::a slider dragged in the inspector brought in fr
 # The same on video, recorded: into full screen, each panel in and out, and back.
 seed movie "$VIDEO_GRADE"
 launch -inspectorTab grade
-screencapture -x -v -V 15 "$OUT/motion-focus.mov" &
+screencapture -x -v -V 19 "$OUT/motion-focus.mov" &
 RECORDER=$!
-( sleep 26; kill "$RECORDER" 2>/dev/null ) &
+( sleep 32; kill "$RECORDER" 2>/dev/null ) &
 sleep 2
 enter_full_screen 3
 full_screen_frame
@@ -541,9 +572,9 @@ if defaults write com.apple.universalaccess reduceMotion -bool true 2>/dev/null;
   sleep 1
   seed photo "$PHOTO_GRADE"
   launch -inspectorTab grade
-  screencapture -x -v -V 13 "$OUT/motion-reduced.mov" &
+  screencapture -x -v -V 20 "$OUT/motion-reduced.mov" &
   RECORDER=$!
-  ( sleep 24; kill "$RECORDER" 2>/dev/null ) &
+  ( sleep 32; kill "$RECORDER" 2>/dev/null ) &
   sleep 1.5
   POINTER_PAUSE=0 pointer click "$PRESETS_X" "$BAR_Y"
   sleep 1

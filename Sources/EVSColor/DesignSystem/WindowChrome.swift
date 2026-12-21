@@ -40,6 +40,7 @@ struct WindowChrome: NSViewRepresentable {
         private var watched: [ObjectIdentifier] = []
         private var isLayingOut = false
         private var correctionsThisTurn = 0
+        private var windowedInset = WindowChrome.defaultInset
 
         init(barHeight: CGFloat, leadingInset: Binding<CGFloat>, onFullScreen: @escaping (Bool) -> Void) {
             self.barHeight = barHeight
@@ -75,16 +76,17 @@ struct WindowChrome: NSViewRepresentable {
             }
             // The layout changes as the transition starts, so the window arrives in
             // full screen, or back from it, already arranged.
-            let transitions: [(Notification.Name, Bool)] = [
-                (NSWindow.willEnterFullScreenNotification, true),
-                (NSWindow.didEnterFullScreenNotification, true),
-                (NSWindow.willExitFullScreenNotification, false),
-                (NSWindow.didExitFullScreenNotification, false),
+            let transitions: [(Notification.Name, Bool, Bool)] = [
+                (NSWindow.willEnterFullScreenNotification, true, true),
+                (NSWindow.didEnterFullScreenNotification, true, false),
+                (NSWindow.willExitFullScreenNotification, false, true),
+                (NSWindow.didExitFullScreenNotification, false, false),
             ]
-            for (name, fullScreen) in transitions {
-                let observer = NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+            for (name, fullScreen, isStart) in transitions {
+                let observer = NotificationCenter.default.addObserver(forName: name, object: window, queue: nil) { [weak self] _ in
+                    guard Thread.isMainThread else { return }
                     MainActor.assumeIsolated {
-                        self?.onFullScreen(fullScreen)
+                        self?.fullScreenChanged(to: fullScreen, isStart: isStart)
                     }
                 }
                 observers.append(observer)
@@ -101,6 +103,18 @@ struct WindowChrome: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 self?.layout()
             }
+        }
+
+        private func fullScreenChanged(to fullScreen: Bool, isStart: Bool) {
+            onFullScreen(fullScreen)
+            guard isStart, let window else { return }
+            // In full screen there are no window buttons for the top bar to clear.
+            leadingInset.wrappedValue = fullScreen ? Theme.Space.x4 : windowedInset
+            // macOS takes its pictures of the window for the transition straight after
+            // this, so the new arrangement has to be drawn now, not on the next turn.
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            chromeLog.debug("full screen \(fullScreen ? "entering" : "leaving", privacy: .public)")
         }
 
         /// The notifications above do not cover every time AppKit lays the title bar out:
@@ -171,7 +185,8 @@ struct WindowChrome: NSViewRepresentable {
                 }
             }
             let buttonsEnd = WindowChrome.buttonsLeading + 2 * spacing + zoom.frame.width
-            publish(inset: (buttonsEnd + Theme.Space.x3).rounded())
+            windowedInset = (buttonsEnd + Theme.Space.x3).rounded()
+            publish(inset: windowedInset)
             watch(container)
             for button in [close, minimise, zoom] {
                 watch(button)

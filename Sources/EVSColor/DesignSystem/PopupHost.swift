@@ -474,6 +474,9 @@ extension View {
 
 /// Gives a control an `open` action that shows a menu anchored to the control, and
 /// tells it while that menu is up, so it can stay highlighted.
+///
+/// Like the Mac's own menus, the menu opens as the mouse button goes down rather than
+/// when it comes back up. The `open` action remains for the keyboard and VoiceOver.
 struct MenuAnchor<Content: View>: View {
     var alignTrailing = false
     var minWidth: CGFloat = 0
@@ -482,13 +485,36 @@ struct MenuAnchor<Content: View>: View {
     @ObservedObject private var center = PopupCenter.shared
     @State private var anchor = AnchorBox()
     @State private var owner = UUID()
+    @GestureState private var isPressing = false
+    @State private var openedByPress = false
 
     var body: some View {
         content({
-            center.presentMenu(
-                owner: owner, anchor: anchor.frame, items: items(), minWidth: minWidth, alignTrailing: alignTrailing)
+            // The click that follows a press has nothing left to do.
+            guard !openedByPress else { return }
+            present()
         }, center.menu?.owner == owner)
         .background(AnchorReader(box: anchor))
+        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($isPressing) { _, pressing, _ in
+            pressing = true
+        })
+        .onChange(of: isPressing) { _, pressing in
+            if pressing {
+                guard center.menu?.owner != owner else { return }
+                openedByPress = true
+                present()
+            } else {
+                // After the control has seen the same release.
+                DispatchQueue.main.async {
+                    openedByPress = false
+                }
+            }
+        }
+    }
+
+    private func present() {
+        center.presentMenu(
+            owner: owner, anchor: anchor.frame, items: items(), minWidth: minWidth, alignTrailing: alignTrailing)
     }
 }
 
