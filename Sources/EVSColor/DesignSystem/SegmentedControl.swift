@@ -85,7 +85,7 @@ private struct Segment: View {
                 .frame(height: height)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EVSBareButtonStyle(ring: RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)))
         .onHover { hovering = $0 }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -130,13 +130,14 @@ private struct EVSSwitchBody: View {
                         .fill(knob)
                         .padding(2)
                 }
-                .frame(width: 28, height: 16)
+                .frame(width: Self.switchSize.width, height: Self.switchSize.height)
                 .animation(reduceMotion ? nil : Theme.Motion.quick, value: configuration.isOn)
             }
             .frame(height: Theme.Size.row)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        // The whole row is the target; the focus ring goes round the switch itself.
+        .buttonStyle(EVSBareButtonStyle(ring: Capsule(), ringSize: Self.switchSize, ringAlignment: .trailing))
         .onHover { hovering = $0 }
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) {
@@ -144,6 +145,8 @@ private struct EVSSwitchBody: View {
             }
         }
     }
+
+    private static let switchSize = CGSize(width: 28, height: 16)
 
     private func track(hovered: Bool) -> Color {
         guard isEnabled else { return Theme.Palette.surface }

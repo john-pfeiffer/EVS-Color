@@ -217,7 +217,9 @@ final class AppModel: ObservableObject {
             }
             return true
         }
-        guard isDown, selectedItem?.kind == .video else { return false }
+        // With keyboard navigation on, Space and the arrows belong to the control that
+        // has focus, if one does.
+        guard isDown, selectedItem?.kind == .video, !KeyboardFocus.shared.isOnControl else { return false }
         switch event.keyCode {
         case 49: // space
             if !event.isARepeat {

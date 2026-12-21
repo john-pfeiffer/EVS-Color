@@ -77,15 +77,29 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     private var targetHeight: Double = 0
     private var maskGrabOffset = CGSize.zero
 
-    /// The neutral surround of the picture, darker than the panels around it: #0B0B0B
-    /// on screen. The view is tagged Rec.709, whose curve is not sRGB's near black, so
-    /// the sRGB value is converted to the Rec.709 value that displays as it.
-    static let background: Float = {
-        let srgb = 11.0 / 255.0
-        let linear = srgb <= 0.04045 ? srgb / 12.92 : pow((srgb + 0.055) / 1.055, 2.4)
-        let rec709 = linear < 0.018 ? 4.5 * linear : 1.099 * pow(linear, 0.45) - 0.099
-        return Float(rec709)
-    }()
+    /// The neutral surround of the picture: #0B0B0B on screen, darker than the panels
+    /// around it. The view is tagged sRGB for photos and Rec.709 for video, and the two
+    /// curves differ near black, so the same grey is a different value under each.
+    private enum Surround {
+        static let srgb = 11.0 / 255.0
+        static let rec709: Double = {
+            let linear = srgb <= 0.04045 ? srgb / 12.92 : pow((srgb + 0.055) / 1.055, 2.4)
+            return linear < 0.018 ? 4.5 * linear : 1.099 * pow(linear, 0.45) - 0.099
+        }()
+    }
+
+    private var isTaggedSRGB = false
+
+    private var surround: Double {
+        isTaggedSRGB ? Surround.srgb : Surround.rec709
+    }
+
+    private func tag(sRGB: Bool) {
+        isTaggedSRGB = sRGB
+        view?.colorspace = CGColorSpace(name: sRGB ? CGColorSpace.sRGB : CGColorSpace.itur_709)
+        view?.clearColor = MTLClearColor(red: surround, green: surround, blue: surround, alpha: 1)
+        dirty = true
+    }
 
     override init() {
         super.init()
@@ -115,10 +129,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         view.isPaused = false
         view.enableSetNeedsDisplay = false
         view.preferredFramesPerSecond = NSScreen.main?.maximumFramesPerSecond ?? 60
-        let b = Double(ViewerController.background)
-        view.clearColor = MTLClearColor(red: b, green: b, blue: b, alpha: 1)
-        view.colorspace = CGColorSpace(name: CGColorSpace.itur_709)
-        dirty = true
+        tag(sRGB: isTaggedSRGB)
     }
 
     /// The window the viewer is in.
@@ -151,14 +162,14 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         content = .photo(photo)
         currentBuffer = nil
         // Photos are sRGB; video is Rec.709. The layer's tag tells macOS which.
-        view?.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        tag(sRGB: true)
         resetZoom()
     }
 
     func showVideo() {
         content = .video
         currentBuffer = nil
-        view?.colorspace = CGColorSpace(name: CGColorSpace.itur_709)
+        tag(sRGB: false)
         resetZoom()
     }
 
@@ -238,7 +249,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         options.overlayMask = bypass ? nil : overlayMask
         options.seed = frameSeed
         options.ditherAmplitude = 1.0 / 1023.0
-        options.background = ViewerController.background
+        options.background = Float(surround)
         if hasImage {
             if now - lastHistogramTime > 0.1 {
                 options.wantsHistogram = true
@@ -457,6 +468,16 @@ final class ViewerMTKView: MTKView {
     override var acceptsFirstResponder: Bool { true }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// The picture starts with keyboard focus, so with keyboard navigation on, Space
+    /// plays the clip until Tab moves focus to a control.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window else { return }
+            window.makeFirstResponder(self)
+        }
+    }
 
     /// Event position in points with the origin at the top-left, like the overlays use.
     private func location(_ event: NSEvent) -> CGPoint {

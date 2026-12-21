@@ -7,7 +7,8 @@ import SwiftUI
 ///
 /// Dragging responds immediately with no animation. Clicking the track jumps there;
 /// dragging the handle moves it from where it is. Holding Shift moves it a fifth as far
-/// for fine adjustments.
+/// for fine adjustments. With keyboard focus, the arrow keys move it a step and
+/// Shift-arrow ten steps.
 struct EVSSlider: View {
     @Binding var value: Double
     var range: ClosedRange<Double> = 0...1
@@ -21,6 +22,7 @@ struct EVSSlider: View {
     @Environment(\.forcedInteraction) private var forced
     @State private var hovering = false
     @State private var anchor: DragAnchor?
+    @FocusState private var keyboardFocused: Bool
 
     private struct DragAnchor {
         var value: Double
@@ -40,6 +42,8 @@ struct EVSSlider: View {
             let dragging = forced?.pressed ?? (anchor != nil)
             let hovered = isEnabled && (forced?.hovered ?? hovering)
             let ink = isEnabled ? Theme.Palette.active : Theme.Palette.textDisabled
+            let focused = isEnabled && (forced?.focused ?? keyboardFocused)
+            let ringSize = handleSize + 8
 
             ZStack(alignment: .leading) {
                 Capsule()
@@ -66,6 +70,12 @@ struct EVSSlider: View {
                     .frame(width: handleSize, height: handleSize)
                     .shadow(color: Color.black.opacity(0.45), radius: 1.5, x: 0, y: 1)
                     .offset(x: x - handleSize / 2)
+                if focused {
+                    Circle()
+                        .strokeBorder(Theme.Palette.active, lineWidth: 1.5)
+                        .frame(width: ringSize, height: ringSize)
+                        .offset(x: x - ringSize / 2)
+                }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
             .contentShape(Rectangle())
@@ -76,6 +86,14 @@ struct EVSSlider: View {
         }
         .frame(height: 20)
         .onHover { hovering = $0 }
+        .focusable(isEnabled, interactions: .activate)
+        .focused($keyboardFocused)
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .downArrow, .upArrow]) { press in
+            let direction: Double = press.key == .leftArrow || press.key == .downArrow ? -1 : 1
+            nudge(by: direction * (press.modifiers.contains(.shift) ? 10 : 1))
+            return .handled
+        }
+        .tracksKeyboardFocus(keyboardFocused)
         .accessibilityRepresentation {
             Slider(value: $value, in: range) {
                 Text(accessibilityLabel)
@@ -91,6 +109,18 @@ struct EVSSlider: View {
 
     private func clamped(_ v: Double) -> Double {
         min(max(v, range.lowerBound), range.upperBound)
+    }
+
+    /// One keyboard step: a whole unit on a wide range, finer on a narrow one. Each
+    /// press is its own edit, so it can be undone on its own.
+    private func nudge(by steps: Double) {
+        let span = range.upperBound - range.lowerBound
+        let step = span >= 20 ? 1.0 : span >= 2 ? 0.05 : 0.01
+        let next = clamped(((value + steps * step) / step).rounded() * step)
+        guard next != value else { return }
+        onEditingChanged(true)
+        value = next
+        onEditingChanged(false)
     }
 
     private func drag(usable: CGFloat, handleX: CGFloat) -> some Gesture {

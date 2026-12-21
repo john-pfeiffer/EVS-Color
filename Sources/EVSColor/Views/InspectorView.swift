@@ -358,10 +358,16 @@ private struct MaskRow: View {
     let mask: MaskLayer
     let isSelected: Bool
     @State private var hovering = false
+    @FocusState private var rowFocused: Bool
+    @FocusState private var eyeFocused: Bool
+    @FocusState private var trashFocused: Bool
 
     var body: some View {
-        // The row's buttons keep their place and only fade in, so nothing moves.
-        let showsActions = hovering || isSelected
+        // The row's buttons keep their place and only fade in, so nothing moves. They
+        // also show while the keyboard is on the row, so focus never lands on a button
+        // that cannot be seen.
+        let showsActions = hovering || isSelected || rowFocused || eyeFocused || trashFocused
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.surface, style: .continuous)
         HStack(spacing: Theme.Space.x1) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .medium))
@@ -382,6 +388,7 @@ private struct MaskRow: View {
             ) {
                 model.updateMask(mask.id) { $0.enabled.toggle() }
             }
+            .focused($eyeFocused)
             // A mask that is switched off always shows it.
             .opacity(showsActions || !mask.enabled ? 1 : 0)
             EVSIconButton(
@@ -390,24 +397,36 @@ private struct MaskRow: View {
             ) {
                 model.removeMask(mask.id)
             }
+            .focused($trashFocused)
             .opacity(showsActions ? 1 : 0)
         }
         .padding(.leading, Theme.Space.x2)
         .padding(.trailing, Theme.Space.x1)
         .frame(height: 32)
         // The buttons' radius plus the four points around them equals the row's radius.
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.surface, style: .continuous)
-                .fill(isSelected ? Theme.Palette.surface : hovering ? Theme.Palette.hover : Color.clear)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            model.selectedMaskID = isSelected ? nil : mask.id
+        .background(shape.fill(isSelected ? Theme.Palette.surface : hovering ? Theme.Palette.hover : Color.clear))
+        .overlay {
+            if rowFocused {
+                FocusRing(shape: shape)
+            }
         }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: toggleSelection)
         .onHover { hovering = $0 }
+        .focusable(interactions: .activate)
+        .focused($rowFocused)
+        .onKeyPress(keys: [.space, .return]) { _ in
+            toggleSelection()
+            return .handled
+        }
+        .tracksKeyboardFocus(rowFocused)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(mask.name)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private func toggleSelection() {
+        model.selectedMaskID = isSelected ? nil : mask.id
     }
 
     private var icon: String {

@@ -329,6 +329,64 @@ resize 940 600
 capture 9b-smallest-window
 quit_app
 
+# ---- Motion, best effort: a short screen recording while a menu and a dialog open and
+# close, to be pulled apart into frames afterwards.
+seed movie "$VIDEO_GRADE"
+launch -inspectorTab grade
+screencapture -x -v -V 7 "$OUT/motion.mov" &
+RECORDER=$!
+( sleep 16; kill "$RECORDER" 2>/dev/null ) &
+sleep 1.5
+POINTER_PAUSE=0 pointer click "$PRESETS_X" "$BAR_Y"
+sleep 1
+press "$KEY_ESCAPE" 1
+press "$KEY_EXPORT" 1.2
+press "$KEY_ESCAPE" 1
+wait "$RECORDER" || echo "note: the screen recording did not finish cleanly"
+ls -la "$OUT/motion.mov" 2>/dev/null || echo "note: no screen recording was written"
+quit_app
+
+# ---- The keyboard alone. With "Keyboard navigation" switched on, Tab moves from control
+# to control and each shows where focus is; the arrow keys move a focused slider.
+KEY_TAB='tell application "System Events" to key code 48'
+KEY_RIGHT='tell application "System Events" to key code 124'
+capture_small() {
+  screencapture -x -t jpg "$OUT/$1.jpg" || echo "note: screencapture failed for $1"
+}
+defaults write NSGlobalDomain AppleKeyboardUIMode -int 2
+
+# Space still plays the clip while the picture has focus.
+seed movie "$VIDEO_GRADE"
+launch -inspectorTab grade
+press "$KEY_SPACE" 1
+capture_small k-space-plays
+press "$KEY_SPACE" 1
+quit_app
+
+# Tab through the Grade page, pressing the right arrow at every stop: each slider that
+# is reached moves by one step, and nothing else changes.
+seed photo "$PHOTO_GRADE"
+launch -inspectorTab grade
+for i in $(seq 1 26); do
+  press "$KEY_TAB" 0.3
+  press "$KEY_RIGHT" 0.3
+  capture_small "k-grade-$(printf %02d "$i")"
+done
+quit_app
+echo "::notice title=Keyboard alone::after Tab and right arrow at 26 stops, Light and Colour are $(saved PHOTO basic) (they started as exposure -0.3, temperature 15, the rest 0)"
+
+# Tab through the Masks page: rows, their buttons, the switch and the shape choice.
+seed photo "$PHOTO_GRADE"
+launch -inspectorTab masks
+for i in $(seq 1 30); do
+  press "$KEY_TAB" 0.3
+  if [ "$i" -ge 12 ]; then
+    capture_small "k-masks-$(printf %02d "$i")"
+  fi
+done
+quit_app
+defaults write NSGlobalDomain AppleKeyboardUIMode -int 0
+
 # ---- Nothing open.
 python3 - "$SUPPORT" <<'PY'
 import json, os, sys

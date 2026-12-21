@@ -85,6 +85,7 @@ private struct EVSButtonBody: View {
             .scaleEffect(style.pressScale && pressed && !reduceMotion ? 0.96 : 1)
             .animation(Theme.Motion.quick, value: pressed)
             .onHover { hovering = $0 }
+            .tracksKeyboardFocus(isEnabled && isFocused)
     }
 
     private var foreground: Color {
@@ -146,6 +147,7 @@ private struct EVSIconButtonBody: View {
             }
             .contentShape(shape)
             .onHover { hovering = $0 }
+            .tracksKeyboardFocus(isEnabled && isFocused)
     }
 
     private var foreground: Color {
@@ -220,5 +222,6 @@ private struct EVSFieldButtonBody: View {
             }
             .contentShape(shape)
             .onHover { hovering = $0 }
+            .tracksKeyboardFocus(isEnabled && isFocused)
     }
 }

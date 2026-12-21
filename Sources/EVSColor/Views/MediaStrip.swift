@@ -78,10 +78,13 @@ private struct MediaCell: View {
     let item: MediaItem
     let isSelected: Bool
     @State private var hovering = false
+    @FocusState private var cellFocused: Bool
+    @FocusState private var removeFocused: Bool
 
     var body: some View {
         let size = MediaStrip.thumbnail
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)
+        let ring = RoundedRectangle(cornerRadius: Theme.Radius.inner + MediaStrip.ringGap, style: .continuous)
         VStack(spacing: Theme.Space.x1) {
             ZStack {
                 if let thumbnail = item.thumbnail {
@@ -123,16 +126,20 @@ private struct MediaCell: View {
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .opacity(hovering ? 1 : 0)
+                .buttonStyle(EVSBareButtonStyle(ring: Circle(), ringSize: CGSize(width: 16, height: 16)))
+                .focused($removeFocused)
+                // Shown for the pointer and for the keyboard alike.
+                .opacity(hovering || cellFocused || removeFocused ? 1 : 0)
                 .accessibilityLabel("Remove \(item.name) from the list")
             }
             .padding(MediaStrip.ringGap)
             // The selection ring follows the picture's corners at a constant distance.
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.inner + MediaStrip.ringGap, style: .continuous)
-                    .strokeBorder(isSelected ? Theme.Palette.active : Color.clear, lineWidth: 2)
-            )
+            .overlay(ring.strokeBorder(isSelected ? Theme.Palette.active : Color.clear, lineWidth: 2))
+            .overlay {
+                if cellFocused {
+                    FocusRing(shape: ring)
+                }
+            }
             Text(item.name)
                 .font(Theme.Typography.small)
                 .lineLimit(1)
@@ -145,6 +152,13 @@ private struct MediaCell: View {
         .onTapGesture {
             model.select(item.id)
         }
+        .focusable(interactions: .activate)
+        .focused($cellFocused)
+        .onKeyPress(keys: [.space, .return]) { _ in
+            model.select(item.id)
+            return .handled
+        }
+        .tracksKeyboardFocus(cellFocused)
         .contextMenu {
             Button("Show in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([item.url])
