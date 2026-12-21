@@ -54,7 +54,7 @@ jobs:
           fi
 
       # One download for people: the build made on the newest macOS.
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         if: matrix.os == 'macos-26'
         with:
           name: EVS-Color

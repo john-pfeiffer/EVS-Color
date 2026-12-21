@@ -1,11 +1,124 @@
+import AppKit
 import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    /// Files opened from the Finder ("Open With", or dropped on the Dock icon).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        AppModel.shared.addFiles(urls)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppModel.shared.saveNow()
+    }
+}
 
 @main
 struct EVSColorApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @ObservedObject private var model = AppModel.shared
+
     var body: some Scene {
-        WindowGroup("EVS Color") {
-            Text("EVS Color")
-                .frame(minWidth: 640, minHeight: 400)
+        Window("EVS Color", id: "main") {
+            ContentView()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+        }
+        .defaultSize(width: 1360, height: 860)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Open…") {
+                    model.openPanel()
+                }
+                .keyboardShortcut("o")
+                Button("Import LUT…") {
+                    _ = model.importLUTPanel()
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                Divider()
+                Button("Export…") {
+                    model.showExport = true
+                }
+                .keyboardShortcut("e")
+                .disabled(model.selectedItem == nil || model.exportJob != nil)
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") {
+                    model.undo()
+                }
+                .keyboardShortcut("z")
+                .disabled(!model.canUndo)
+                Button("Redo") {
+                    model.redo()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!model.canRedo)
+            }
+            CommandMenu("Grade") {
+                Button("Copy Grade") {
+                    model.copyGrade()
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(model.selectedItem == nil)
+                Button("Paste Grade") {
+                    model.pasteGrade()
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+                .disabled(model.selectedItem == nil || !model.hasClipboard)
+                Button("Reset Grade") {
+                    model.resetGrade()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(model.selectedItem == nil)
+                Divider()
+                Button("Save as Preset…") {
+                    model.showPresetPrompt = true
+                }
+                .disabled(model.selectedItem == nil)
+                Divider()
+                Button(model.showOriginal ? "Show Graded" : "Show Original") {
+                    model.showOriginal.toggle()
+                }
+                .keyboardShortcut("b")
+                .disabled(model.selectedItem == nil)
+            }
+            CommandMenu("Playback") {
+                Button("Play / Pause  (Space)") {
+                    model.player.togglePlay()
+                }
+                Button("Next Frame  (→)") {
+                    model.player.step(1)
+                }
+                Button("Previous Frame  (←)") {
+                    model.player.step(-1)
+                }
+                Button("Go to Start") {
+                    model.player.seek(to: 0)
+                }
+            }
+            CommandGroup(after: .toolbar) {
+                Button("Zoom to Fit") {
+                    model.viewer.zoomToFit()
+                }
+                .keyboardShortcut("0")
+                Button("Actual Size") {
+                    model.viewer.zoomToActualSize()
+                }
+                .keyboardShortcut("1")
+                Button("Zoom In") {
+                    model.viewer.zoom(by: 1.25)
+                }
+                .keyboardShortcut("=")
+                Button("Zoom Out") {
+                    model.viewer.zoom(by: 0.8)
+                }
+                .keyboardShortcut("-")
+                Divider()
+            }
         }
     }
 }

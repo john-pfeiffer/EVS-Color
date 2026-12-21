@@ -1,0 +1,505 @@
+import AppKit
+import AVFoundation
+import EVSColorCore
+import EVSColorRender
+import MetalKit
+import SwiftUI
+
+/// Where the picture sits inside the viewer, in points with the origin at the top-left.
+struct ViewerLayout: Equatable {
+    var viewSize: CGSize = .zero
+    var imageRect: CGRect = .zero
+    var hasImage = false
+    var isFit = true
+    /// Screen pixels per image pixel, as a percentage.
+    var zoomPercent = 100
+}
+
+final class HistogramModel: ObservableObject {
+    @Published var histogram = Histogram.empty
+}
+
+/// Owns the renderer and draws the current photo or video frame into the viewer.
+///
+/// Slider changes land here directly (`settings`) and are drawn on the next display
+/// refresh; nothing waits for SwiftUI.
+@MainActor
+final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
+    @Published private(set) var layout = ViewerLayout()
+    @Published private(set) var failure: String?
+    let histogram = HistogramModel()
+
+    private(set) var renderer: Renderer?
+    private var cache: PixelBufferTextureCache?
+    private var photoLoader: PhotoLoader?
+    private var blank: MTLTexture?
+    private weak var view: MTKView?
+    weak var model: AppModel?
+    weak var player: PlayerController?
+
+    private enum Content {
+        case none
+        case photo(LoadedPhoto)
+        case video
+    }
+
+    private var content = Content.none
+    private var currentBuffer: CVPixelBuffer?
+    private var dirty = true
+    private var frameSeed: Float = 0
+    private var lastHistogramTime: CFTimeInterval = 0
+    private var histogramPending = false
+
+    var settings = GradeSettings() {
+        didSet { dirty = true }
+    }
+
+    var bypass = false {
+        didSet { dirty = true }
+    }
+
+    var overlayMask: UUID? {
+        didSet { dirty = true }
+    }
+
+    // Zoom state. `scale` is drawable pixels per image pixel; `center` is the image
+    // position (0…1) shown in the middle of the view.
+    private var isFit = true
+    private var scale: Double = 1
+    private var center = CGPoint(x: 0.5, y: 0.5)
+    private var imageWidth: Double = 0
+    private var imageHeight: Double = 0
+    private var targetWidth: Double = 0
+    private var targetHeight: Double = 0
+    private var maskGrabOffset = CGSize.zero
+
+    static let background: Float = 0.11
+
+    override init() {
+        super.init()
+        do {
+            let renderer = try Renderer()
+            self.renderer = renderer
+            cache = try PixelBufferTextureCache(device: renderer.device)
+            photoLoader = PhotoLoader(device: renderer.device)
+            blank = try renderer.makeSourceTexture(width: 1, height: 1, rgba: [0, 0, 0, 1])
+            renderer.onHistogram = { [weak self] histogram in
+                self?.histogram.histogram = histogram
+            }
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    func attach(_ view: MTKView) {
+        self.view = view
+        view.device = renderer?.device
+        view.delegate = self
+        view.colorPixelFormat = .bgr10a2Unorm
+        view.framebufferOnly = true
+        view.autoResizeDrawable = true
+        // The display link runs all the time, but `draw` returns at once unless there
+        // is a new frame or a changed setting, so an idle viewer costs nothing.
+        view.isPaused = false
+        view.enableSetNeedsDisplay = false
+        view.preferredFramesPerSecond = NSScreen.main?.maximumFramesPerSecond ?? 60
+        let b = Double(ViewerController.background)
+        view.clearColor = MTLClearColor(red: b, green: b, blue: b, alpha: 1)
+        view.colorspace = CGColorSpace(name: CGColorSpace.itur_709)
+        dirty = true
+    }
+
+    /// The window the viewer is in.
+    var window: NSWindow? {
+        view?.window
+    }
+
+    // MARK: - Content
+
+    var currentPhoto: LoadedPhoto? {
+        if case .photo(let photo) = content { return photo }
+        return nil
+    }
+
+    func showNothing() {
+        content = .none
+        currentBuffer = nil
+        resetZoom()
+    }
+
+    /// Decodes a photo away from the main thread.
+    func decodePhoto(_ url: URL) async throws -> LoadedPhoto {
+        guard let loader = photoLoader else { throw RendererError.noDevice }
+        return try await Task.detached(priority: .userInitiated) {
+            try loader.load(url: url)
+        }.value
+    }
+
+    func show(photo: LoadedPhoto) {
+        content = .photo(photo)
+        currentBuffer = nil
+        // Photos are sRGB; video is Rec.709. The layer's tag tells macOS which.
+        view?.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        resetZoom()
+    }
+
+    func showVideo() {
+        content = .video
+        currentBuffer = nil
+        view?.colorspace = CGColorSpace(name: CGColorSpace.itur_709)
+        resetZoom()
+    }
+
+    func setTechLUT(_ lut: CubeLUT?) {
+        renderer?.setTechLUT(lut)
+        dirty = true
+    }
+
+    func setLookLUT(_ lut: CubeLUT?) {
+        renderer?.setLookLUT(lut)
+        dirty = true
+    }
+
+    // MARK: - Drawing
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        dirty = true
+    }
+
+    func draw(in view: MTKView) {
+        guard let renderer, let blank else { return }
+        let now = CACurrentMediaTime()
+
+        var newFrame = false
+        if case .video = content, let output = player?.videoOutput {
+            let time = output.itemTime(forHostTime: now)
+            if output.hasNewPixelBuffer(forItemTime: time),
+               let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) {
+                currentBuffer = buffer
+                // Grain changes from frame to frame but is stable for a given frame.
+                let seconds = time.seconds.isFinite ? time.seconds : 0
+                frameSeed = Float((seconds * 60).rounded().truncatingRemainder(dividingBy: 4096))
+                newFrame = true
+            }
+        }
+        if histogramPending, now - lastHistogramTime > 0.1 {
+            dirty = true
+        }
+        guard dirty || newFrame else { return }
+        guard let drawable = view.currentDrawable,
+              let commandBuffer = renderer.commandQueue.makeCommandBuffer() else { return }
+        let target = drawable.texture
+        targetWidth = Double(target.width)
+        targetHeight = Double(target.height)
+
+        // With nothing to show, a one-pixel source placed off screen leaves only the background.
+        var source = FrameSource(pixels: .rgb(blank), storedWidth: 1, storedHeight: 1)
+        var transform = ViewTransform(scale: 1, originX: -16, originY: -16)
+        var keepAlive: Any?
+        var hasImage = false
+        switch content {
+        case .none:
+            break
+        case .photo(let photo):
+            source = photo.source
+            hasImage = true
+        case .video:
+            if let buffer = currentBuffer,
+               let made = cache?.makeSource(from: buffer, quarterTurns: player?.quarterTurns ?? 0) {
+                source = made.source
+                keepAlive = (made.keepAlive, buffer)
+                hasImage = true
+            }
+        }
+        if hasImage {
+            imageWidth = Double(source.displayWidth)
+            imageHeight = Double(source.displayHeight)
+            transform = currentTransform()
+        } else {
+            imageWidth = 0
+            imageHeight = 0
+        }
+        publishLayout(view: view, transform: transform, hasImage: hasImage)
+
+        var options = FrameOptions(settings: settings)
+        options.bypass = bypass
+        options.overlayMask = bypass ? nil : overlayMask
+        options.seed = frameSeed
+        options.ditherAmplitude = 1.0 / 1023.0
+        options.background = ViewerController.background
+        if hasImage {
+            if now - lastHistogramTime > 0.1 {
+                options.wantsHistogram = true
+                lastHistogramTime = now
+                histogramPending = false
+            } else {
+                histogramPending = true
+            }
+        }
+
+        do {
+            try renderer.encode(commandBuffer: commandBuffer, source: source, options: options, view: transform, target: target)
+        } catch {
+            failure = error.localizedDescription
+            return
+        }
+        if let keepAlive {
+            // The frame's textures must outlive the GPU's use of them.
+            commandBuffer.addCompletedHandler { _ in
+                withExtendedLifetime(keepAlive) {}
+            }
+        }
+        commandBuffer.present(drawable)
+        commandBuffer.commit()
+        dirty = false
+    }
+
+    private func fitScale() -> Double {
+        guard imageWidth > 0, imageHeight > 0, targetWidth > 0, targetHeight > 0 else { return 1 }
+        return ViewTransform.fit(
+            imageWidth: Int(imageWidth), imageHeight: Int(imageHeight),
+            targetWidth: targetWidth, targetHeight: targetHeight, padding: 24).scale
+    }
+
+    private func currentTransform() -> ViewTransform {
+        if isFit {
+            scale = fitScale()
+            center = CGPoint(x: 0.5, y: 0.5)
+        }
+        return ViewTransform(
+            scale: scale,
+            originX: targetWidth / 2 - Double(center.x) * imageWidth * scale,
+            originY: targetHeight / 2 - Double(center.y) * imageHeight * scale)
+    }
+
+    private func publishLayout(view: MTKView, transform: ViewTransform, hasImage: Bool) {
+        let size = view.bounds.size
+        // Drawable pixels per point.
+        let backing = size.width > 0 ? targetWidth / Double(size.width) : 2
+        var next = ViewerLayout()
+        next.viewSize = size
+        next.hasImage = hasImage
+        next.isFit = isFit
+        if hasImage, backing > 0 {
+            next.imageRect = CGRect(
+                x: transform.originX / backing, y: transform.originY / backing,
+                width: imageWidth * transform.scale / backing, height: imageHeight * transform.scale / backing)
+            next.zoomPercent = Int((transform.scale * 100).rounded())
+        }
+        if next != layout {
+            layout = next
+        }
+    }
+
+    // MARK: - Zoom and pan
+
+    private func resetZoom() {
+        isFit = true
+        center = CGPoint(x: 0.5, y: 0.5)
+        dirty = true
+    }
+
+    private var backingScale: Double {
+        let width = Double(layout.viewSize.width)
+        return width > 0 && targetWidth > 0 ? targetWidth / width : 2
+    }
+
+    func zoomToFit() {
+        resetZoom()
+    }
+
+    /// One image pixel per screen pixel.
+    func zoomToActualSize(around point: CGPoint? = nil) {
+        guard layout.hasImage else { return }
+        setScale(1, around: point)
+    }
+
+    func zoom(by factor: Double, around point: CGPoint? = nil) {
+        guard layout.hasImage, factor.isFinite, factor > 0 else { return }
+        setScale(scale * factor, around: point)
+    }
+
+    func toggleZoom(at point: CGPoint) {
+        if isFit {
+            zoomToActualSize(around: point)
+        } else {
+            zoomToFit()
+        }
+    }
+
+    /// Changes the zoom, keeping the image position under `point` (in view points) still.
+    private func setScale(_ requested: Double, around point: CGPoint?) {
+        guard imageWidth > 0, imageHeight > 0 else { return }
+        let fit = fitScale()
+        let newScale = min(max(requested, min(fit, 1) * 0.25), 32)
+        let backing = backingScale
+        let px = point.map { Double($0.x) * backing } ?? targetWidth / 2
+        let py = point.map { Double($0.y) * backing } ?? targetHeight / 2
+        let originX = targetWidth / 2 - Double(center.x) * imageWidth * scale
+        let originY = targetHeight / 2 - Double(center.y) * imageHeight * scale
+        let u = (px - originX) / (imageWidth * scale)
+        let v = (py - originY) / (imageHeight * scale)
+        let newOriginX = px - u * imageWidth * newScale
+        let newOriginY = py - v * imageHeight * newScale
+        center = CGPoint(
+            x: (targetWidth / 2 - newOriginX) / (imageWidth * newScale),
+            y: (targetHeight / 2 - newOriginY) / (imageHeight * newScale))
+        scale = newScale
+        isFit = false
+        clampCenter()
+        dirty = true
+    }
+
+    /// Moves the picture by a distance in view points.
+    func pan(by delta: CGSize) {
+        guard layout.hasImage, imageWidth > 0, imageHeight > 0, !isFit else { return }
+        let backing = backingScale
+        center.x -= CGFloat(Double(delta.width) * backing / (imageWidth * scale))
+        center.y -= CGFloat(Double(delta.height) * backing / (imageHeight * scale))
+        clampCenter()
+        dirty = true
+    }
+
+    private func clampCenter() {
+        center.x = min(max(center.x, 0), 1)
+        center.y = min(max(center.y, 0), 1)
+    }
+
+    // MARK: - Mask handles
+
+    var imageAspect: Double {
+        imageWidth > 0 && imageHeight > 0 ? imageWidth / imageHeight : 16.0 / 9.0
+    }
+
+    /// View position (points) of a normalised image position.
+    func viewPoint(_ p: MaskPoint) -> CGPoint {
+        let r = layout.imageRect
+        return CGPoint(x: r.minX + CGFloat(p.x) * r.width, y: r.minY + CGFloat(p.y) * r.height)
+    }
+
+    private func imagePoint(_ p: CGPoint) -> MaskPoint? {
+        let r = layout.imageRect
+        guard r.width > 0, r.height > 0 else { return nil }
+        return MaskPoint(x: Double((p.x - r.minX) / r.width), y: Double((p.y - r.minY) / r.height))
+    }
+
+    /// The handle of the selected mask under a view position, if any.
+    func maskHandle(at p: CGPoint) -> MaskHandle? {
+        guard layout.hasImage, let mask = model?.selectedMask else { return nil }
+        var best: MaskHandle?
+        var bestDistance = CGFloat(14)
+        for entry in MaskGeometry.handles(for: mask, aspect: imageAspect) {
+            let position = viewPoint(entry.point)
+            let distance = hypot(position.x - p.x, position.y - p.y)
+            if distance <= bestDistance {
+                best = entry.handle
+                bestDistance = distance
+            }
+        }
+        return best
+    }
+
+    func beginMaskDrag(_ handle: MaskHandle, at p: CGPoint) {
+        maskGrabOffset = .zero
+        if let mask = model?.selectedMask,
+           let entry = MaskGeometry.handles(for: mask, aspect: imageAspect).first(where: { $0.handle == handle }) {
+            let position = viewPoint(entry.point)
+            maskGrabOffset = CGSize(width: position.x - p.x, height: position.y - p.y)
+        }
+        model?.beginInteraction()
+    }
+
+    func dragMask(_ handle: MaskHandle, to p: CGPoint) {
+        guard let model, let id = model.selectedMaskID else { return }
+        let adjusted = CGPoint(x: p.x + maskGrabOffset.width, y: p.y + maskGrabOffset.height)
+        guard let point = imagePoint(adjusted) else { return }
+        let aspect = imageAspect
+        model.updateMask(id) { mask in
+            MaskGeometry.move(&mask, handle: handle, to: point, aspect: aspect)
+        }
+    }
+
+    func endMaskDrag() {
+        model?.endInteraction()
+    }
+}
+
+/// The Metal view, plus the mouse and trackpad handling for zoom, pan and mask handles.
+final class ViewerMTKView: MTKView {
+    weak var controller: ViewerController?
+    private var dragHandle: MaskHandle?
+    private var isPanning = false
+    private var lastDrag = CGPoint.zero
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Event position in points with the origin at the top-left, like the overlays use.
+    private func location(_ event: NSEvent) -> CGPoint {
+        let p = convert(event.locationInWindow, from: nil)
+        return CGPoint(x: p.x, y: bounds.height - p.y)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let p = location(event)
+        lastDrag = p
+        if let handle = controller?.maskHandle(at: p) {
+            dragHandle = handle
+            controller?.beginMaskDrag(handle, at: p)
+        } else if event.clickCount == 2 {
+            controller?.toggleZoom(at: p)
+        } else {
+            isPanning = true
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let p = location(event)
+        if let handle = dragHandle {
+            controller?.dragMask(handle, to: p)
+        } else if isPanning {
+            controller?.pan(by: CGSize(width: p.x - lastDrag.x, height: p.y - lastDrag.y))
+        }
+        lastDrag = p
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if dragHandle != nil {
+            controller?.endMaskDrag()
+        }
+        dragHandle = nil
+        isPanning = false
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let p = location(event)
+        let precise = event.hasPreciseScrollingDeltas
+        let wantsZoom = !precise || event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option)
+        if wantsZoom {
+            // A mouse wheel zooms; so does a trackpad scroll with Command or Option held.
+            let amount = Double(event.scrollingDeltaY) * (precise ? 1 : 8)
+            controller?.zoom(by: pow(1.004, amount), around: p)
+        } else {
+            controller?.pan(by: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        controller?.zoom(by: 1 + Double(event.magnification), around: location(event))
+    }
+}
+
+struct ViewerView: NSViewRepresentable {
+    let controller: ViewerController
+
+    func makeNSView(context: Context) -> ViewerMTKView {
+        let view = ViewerMTKView(frame: .zero, device: controller.renderer?.device)
+        view.controller = controller
+        controller.attach(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: ViewerMTKView, context: Context) {}
+}
