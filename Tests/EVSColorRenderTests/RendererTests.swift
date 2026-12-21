@@ -348,6 +348,11 @@ final class RendererTests: XCTestCase {
             $0.settings.glow.threshold = 50
             $0.settings.glow.radius = 40
         }
+        var profile = ""
+        for dx in [0, 8, 14, 20, 30, 50, 90] {
+            profile += " dx\(dx)=\(pixel(glow, w, w / 2 + dx, h / 2).x)"
+        }
+        XCTFail("DIAG glow profile radius 40:\(profile)")
         // Just outside the bright square the glow spills over…
         let near = pixel(glow, w, w / 2 + 14, h / 2).x
         XCTAssertGreaterThan(near, pixel(plain, w, w / 2 + 14, h / 2).x + 0.03, "glow spreads past the highlight")
@@ -399,6 +404,61 @@ final class RendererTests: XCTestCase {
         for (level, v) in values.enumerated() {
             XCTAssertEqual(v, 0.5, accuracy: 0.01, "mip level \(level); all levels: \(values)")
         }
+    }
+
+    /// Temporary: reports what the mip pyramid of a small bright square really contains.
+    func testDiagnosePyramidOfBrightSquare() throws {
+        let r = try makeRenderer()
+        let w = 96, h = 54
+        var px = solidPixels(width: w, height: h, Vec3(repeating: 0))
+        for y in 24..<30 {
+            for x in 45..<51 {
+                let i = (y * w + x) * 4
+                px[i] = 1
+                px[i + 1] = 1
+                px[i + 2] = 1
+            }
+        }
+        let src = try r.makeSourceTexture(width: w, height: h, rgba: px)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: w, height: h, mipmapped: true)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .private
+        let pyramid = try XCTUnwrap(r.device.makeTexture(descriptor: d))
+        var options = FrameOptions(settings: GradeSettings())
+        options.ditherAmplitude = 0
+        let cb = try XCTUnwrap(r.commandQueue.makeCommandBuffer())
+        try r.encode(commandBuffer: cb, source: FrameSource(pixels: .rgb(src), storedWidth: w, storedHeight: h),
+                     options: options, view: .identity, target: pyramid)
+        let blit = try XCTUnwrap(cb.makeBlitCommandEncoder())
+        blit.generateMipmaps(for: pyramid)
+        var copies: [MTLTexture] = []
+        for level in 0..<pyramid.mipmapLevelCount {
+            let lw = max(w >> level, 1), lh = max(h >> level, 1)
+            let copy = try r.makeOutputTexture(width: lw, height: lh)
+            blit.copy(from: pyramid, sourceSlice: 0, sourceLevel: level, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                      sourceSize: MTLSize(width: lw, height: lh, depth: 1),
+                      to: copy, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+            copies.append(copy)
+        }
+        blit.endEncoding()
+        cb.commit()
+        cb.waitUntilCompleted()
+        var report = ""
+        for (level, t) in copies.enumerated() {
+            let p = Renderer.readPixels(t)
+            var sum: Float = 0
+            var lit: [String] = []
+            for y in 0..<t.height {
+                for x in 0..<t.width {
+                    let v = p[(y * t.width + x) * 4]
+                    sum += v
+                    if v > 0.001 && lit.count < 8 { lit.append("(\(x),\(y))=\(v)") }
+                }
+            }
+            let energy = sum * Float((w * h) / max(t.width * t.height, 1))
+            report += " | L\(level) \(t.width)x\(t.height) energy \(energy) lit \(lit.joined(separator: " "))"
+        }
+        XCTFail("DIAG pyramid\(report)")
     }
 
     /// On a flat picture every level of the highlight pyramid holds the same value, so
