@@ -68,6 +68,10 @@ struct EVSScrollArea<Content: View>: View {
             })
         }
         .coordinateSpace(name: space)
+        // Tab order follows where controls are on screen. Treating the area as one
+        // group keeps that order tied to the area's own frame, not to how far its
+        // content has been scrolled.
+        .focusSection()
         .overlay(ScrollMarker(tracker: tracker, axis: axis))
         .onAppear {
             // A brief showing on arrival says there is more to scroll to.

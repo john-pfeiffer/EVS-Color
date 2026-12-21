@@ -349,6 +349,7 @@ quit_app
 # ---- The keyboard alone. With "Keyboard navigation" switched on, Tab moves from control
 # to control and each shows where focus is; the arrow keys move a focused slider.
 KEY_TAB='tell application "System Events" to key code 48'
+KEY_BACKTAB='tell application "System Events" to key code 48 using shift down'
 KEY_RIGHT='tell application "System Events" to key code 124'
 capture_small() {
   screencapture -x -t jpg "$OUT/$1.jpg" || echo "note: screencapture failed for $1"
@@ -382,6 +383,18 @@ launch -inspectorTab grade
 for i in $(seq 1 84); do
   press "$KEY_TAB" 0.25
   capture_small "k-order-$(printf %02d "$i")"
+done
+quit_app
+
+# And backwards: down to the bottom of the inspector, then Shift-Tab out of it again.
+seed photo "$PHOTO_GRADE"
+launch -inspectorTab grade
+for i in $(seq 1 32); do
+  press "$KEY_TAB" 0.2
+done
+for i in $(seq 1 34); do
+  press "$KEY_BACKTAB" 0.25
+  capture_small "k-back-$(printf %02d "$i")"
 done
 quit_app
 
