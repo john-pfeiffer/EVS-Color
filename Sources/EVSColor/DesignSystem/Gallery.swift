@@ -6,7 +6,7 @@ import SwiftUI
 /// press and keyboard focus can be tried on them; the others are held in their state.
 struct GalleryView: View {
     @State var page: Int
-    @State private var isFullScreen = false
+    @State private var barInset = WindowChrome.defaultInset
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,7 +25,7 @@ struct GalleryView: View {
         }
         .background(Theme.Palette.background)
         .overlay(PopupLayer(center: PopupCenter.shared))
-        .background(WindowChrome(barHeight: Theme.Size.bar, isFullScreen: $isFullScreen))
+        .background(WindowChrome(barHeight: Theme.Size.bar, leadingInset: $barInset))
         .ignoresSafeArea()
         .frame(minWidth: 940, minHeight: 600)
         .focusEffectDisabled()
@@ -52,12 +52,12 @@ struct GalleryView: View {
                             .foregroundStyle(Theme.Palette.textQuiet)
                     }
                 }
-                .buttonStyle(EVSButtonStyle(kind: .quiet))
+                .evsButtonStyle(EVSButtonStyle(kind: .quiet))
             }
             Button("Export") {}
-                .buttonStyle(EVSButtonStyle(kind: .primary, pressScale: true))
+                .evsButtonStyle(EVSButtonStyle(kind: .primary, pressScale: true))
         }
-        .padding(.leading, isFullScreen ? Theme.Space.x4 : WindowChrome.buttonsWidth)
+        .padding(.leading, barInset)
         .padding(.trailing, Theme.Space.x2)
         .frame(height: Theme.Size.bar)
         .background(WindowDragArea())
@@ -176,7 +176,7 @@ private struct GalleryBasics: View {
                                 .frame(width: 96, alignment: .leading)
                             ForEach(StateSpec.all, id: \.name) { state in
                                 Button(entry.name) {}
-                                    .buttonStyle(EVSButtonStyle(kind: entry.kind, pressScale: true))
+                                    .evsButtonStyle(EVSButtonStyle(kind: entry.kind, pressScale: true))
                                     .environment(\.forcedInteraction, state.forced)
                                     .disabled(state.disabled)
                                     .frame(width: columnWidth, alignment: .leading)
@@ -188,11 +188,11 @@ private struct GalleryBasics: View {
                             .font(Theme.Typography.body)
                             .foregroundStyle(Theme.Palette.textSecondary)
                             .frame(width: 84, alignment: .leading)
-                        Button("Small 24") {}.buttonStyle(EVSButtonStyle(size: .small))
-                        Button("Regular 28") {}.buttonStyle(EVSButtonStyle(size: .regular))
-                        Button("Large 32") {}.buttonStyle(EVSButtonStyle(size: .large))
+                        Button("Small 24") {}.evsButtonStyle(EVSButtonStyle(size: .small))
+                        Button("Regular 28") {}.evsButtonStyle(EVSButtonStyle(size: .regular))
+                        Button("Large 32") {}.evsButtonStyle(EVSButtonStyle(size: .large))
                         Button("A name far too long for its button") {}
-                            .buttonStyle(EVSButtonStyle())
+                            .evsButtonStyle(EVSButtonStyle())
                             .frame(width: 150)
                     }
                 }
@@ -475,9 +475,9 @@ struct GalleryOverlays: View {
                         HStack(spacing: Theme.Space.x2) {
                             Spacer()
                             Button("Cancel") {}
-                                .buttonStyle(EVSButtonStyle(kind: .secondary, size: .large, pressScale: true))
+                                .evsButtonStyle(EVSButtonStyle(kind: .secondary, size: .large, pressScale: true))
                             Button("Export…") {}
-                                .buttonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true))
+                                .evsButtonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true))
                         }
                     }
                 }

@@ -73,6 +73,93 @@ extension View {
     }
 }
 
+private struct ButtonFocusKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct ShownEnabledKey: EnvironmentKey {
+    static let defaultValue: Bool? = nil
+}
+
+private struct BehindModalKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Whether the button a style is drawing has keyboard focus. Set by
+    /// `evsButtonStyle`. SwiftUI's own `isFocused` cannot be used for this: inside a
+    /// button's style it reports the focus of whatever focusable view the button sits
+    /// in, not of the button.
+    var buttonHasKeyboardFocus: Bool {
+        get { self[ButtonFocusKey.self] }
+        set { self[ButtonFocusKey.self] = newValue }
+    }
+
+    /// Whether a button should be drawn as enabled. It differs from `isEnabled` only
+    /// behind an open dialog, where buttons stop working but keep their look.
+    var shownEnabled: Bool? {
+        get { self[ShownEnabledKey.self] }
+        set { self[ShownEnabledKey.self] = newValue }
+    }
+
+    /// True for everything behind an open dialog. Controls there look the same but
+    /// cannot be reached with Tab.
+    var isBehindModal: Bool {
+        get { self[BehindModalKey.self] }
+        set { self[BehindModalKey.self] = newValue }
+    }
+}
+
+/// Whether a button somewhere inside a view has keyboard focus. A list row reads it
+/// to keep its buttons visible while the keyboard is on one of them.
+struct ButtonFocusWithin: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+private struct StyledButton<Style: ButtonStyle>: ViewModifier {
+    let style: Style
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isBehindModal) private var behindModal
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(style)
+            .focused($focused)
+            .disabled(behindModal)
+            .environment(\.buttonHasKeyboardFocus, focused)
+            .environment(\.shownEnabled, isEnabled)
+            .preference(key: ButtonFocusWithin.self, value: focused)
+            .tracksKeyboardFocus(focused)
+    }
+}
+
+extension View {
+    /// Applies one of the app's button styles. Use this rather than `buttonStyle`, so
+    /// the style can show keyboard focus and the button stands down behind a dialog.
+    func evsButtonStyle<Style: ButtonStyle>(_ style: Style) -> some View {
+        modifier(StyledButton(style: style))
+    }
+}
+
+/// The focus ring of a view made focusable with `.focusable()`, shown while that view
+/// itself has keyboard focus and not while a button inside it does. It goes inside
+/// the `.focusable()`.
+struct FocusRingWhenFocused<S: InsettableShape>: View {
+    let shape: S
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        if isFocused {
+            FocusRing(shape: shape)
+        }
+    }
+}
+
 /// A button with no look of its own that still shows keyboard focus, as a ring in the
 /// given shape. For controls that draw themselves: a segment, a switch, a list row.
 struct EVSBareButtonStyle<Ring: InsettableShape>: ButtonStyle {
@@ -89,18 +176,16 @@ struct EVSBareButtonStyle<Ring: InsettableShape>: ButtonStyle {
 private struct EVSBareButtonBody<Ring: InsettableShape>: View {
     let configuration: ButtonStyleConfiguration
     let style: EVSBareButtonStyle<Ring>
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.buttonHasKeyboardFocus) private var isFocused
 
     var body: some View {
         configuration.label
             .overlay(alignment: style.ringAlignment) {
-                if isEnabled && isFocused {
+                if isFocused {
                     FocusRing(shape: style.ring)
                         .frame(width: style.ringSize?.width, height: style.ringSize?.height)
                 }
             }
-            .tracksKeyboardFocus(isEnabled && isFocused)
     }
 }
 

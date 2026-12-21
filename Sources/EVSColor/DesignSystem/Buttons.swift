@@ -57,16 +57,20 @@ struct EVSButtonStyle: ButtonStyle {
 private struct EVSButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let style: EVSButtonStyle
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isEnabled) private var responds
+    @Environment(\.shownEnabled) private var shownEnabled
+    @Environment(\.buttonHasKeyboardFocus) private var isFocused
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.forcedInteraction) private var forced
     @State private var hovering = false
 
+    /// How the button is drawn. Behind a dialog it stops responding but looks as before.
+    private var isEnabled: Bool { shownEnabled ?? responds }
+
     var body: some View {
-        let hovered = isEnabled && (forced?.hovered ?? hovering)
-        let pressed = isEnabled && (forced?.pressed ?? configuration.isPressed)
-        let focused = isEnabled && (forced?.focused ?? isFocused)
+        let hovered = responds && (forced?.hovered ?? hovering)
+        let pressed = responds && (forced?.pressed ?? configuration.isPressed)
+        let focused = responds && (forced?.focused ?? isFocused)
         let shape = RoundedRectangle(cornerRadius: style.size.radius, style: .continuous)
         configuration.label
             .font(style.size.font)
@@ -85,7 +89,6 @@ private struct EVSButtonBody: View {
             .scaleEffect(style.pressScale && pressed && !reduceMotion ? 0.96 : 1)
             .animation(Theme.Motion.quick, value: pressed)
             .onHover { hovering = $0 }
-            .tracksKeyboardFocus(isEnabled && isFocused)
     }
 
     private var foreground: Color {
@@ -125,15 +128,18 @@ struct EVSIconButtonStyle: ButtonStyle {
 private struct EVSIconButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let style: EVSIconButtonStyle
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isEnabled) private var responds
+    @Environment(\.shownEnabled) private var shownEnabled
+    @Environment(\.buttonHasKeyboardFocus) private var isFocused
     @Environment(\.forcedInteraction) private var forced
     @State private var hovering = false
 
+    private var isEnabled: Bool { shownEnabled ?? responds }
+
     var body: some View {
-        let hovered = isEnabled && (forced?.hovered ?? hovering)
-        let pressed = isEnabled && (forced?.pressed ?? configuration.isPressed)
-        let focused = isEnabled && (forced?.focused ?? isFocused)
+        let hovered = responds && (forced?.hovered ?? hovering)
+        let pressed = responds && (forced?.pressed ?? configuration.isPressed)
+        let focused = responds && (forced?.focused ?? isFocused)
         let shape = RoundedRectangle(
             cornerRadius: style.size <= 24 ? Theme.Radius.inner : Theme.Radius.control, style: .continuous)
         configuration.label
@@ -147,7 +153,6 @@ private struct EVSIconButtonBody: View {
             }
             .contentShape(shape)
             .onHover { hovering = $0 }
-            .tracksKeyboardFocus(isEnabled && isFocused)
     }
 
     private var foreground: Color {
@@ -181,7 +186,7 @@ struct EVSIconButton: View {
                 .font(.system(size: glyphSize, weight: .medium))
                 .offset(glyphOffset)
         }
-        .buttonStyle(EVSIconButtonStyle(isOn: isOn, size: size))
+        .evsButtonStyle(EVSIconButtonStyle(isOn: isOn, size: size))
         .accessibilityLabel(label)
         .evsTooltip(tooltip ?? label)
     }
@@ -199,15 +204,18 @@ struct EVSFieldButtonStyle: ButtonStyle {
 private struct EVSFieldButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let style: EVSFieldButtonStyle
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.isEnabled) private var responds
+    @Environment(\.shownEnabled) private var shownEnabled
+    @Environment(\.buttonHasKeyboardFocus) private var isFocused
     @Environment(\.forcedInteraction) private var forced
     @State private var hovering = false
 
+    private var isEnabled: Bool { shownEnabled ?? responds }
+
     var body: some View {
-        let hovered = isEnabled && (forced?.hovered ?? hovering)
-        let pressed = isEnabled && (forced?.pressed ?? (configuration.isPressed || style.isOpen))
-        let focused = isEnabled && (forced?.focused ?? isFocused)
+        let hovered = responds && (forced?.hovered ?? hovering)
+        let pressed = responds && (forced?.pressed ?? (configuration.isPressed || style.isOpen))
+        let focused = responds && (forced?.focused ?? isFocused)
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
         configuration.label
             .font(Theme.Typography.body)
@@ -222,6 +230,5 @@ private struct EVSFieldButtonBody: View {
             }
             .contentShape(shape)
             .onHover { hovering = $0 }
-            .tracksKeyboardFocus(isEnabled && isFocused)
     }
 }

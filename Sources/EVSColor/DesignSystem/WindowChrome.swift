@@ -5,10 +5,13 @@ import SwiftUI
 /// edge, and the close/minimise/zoom buttons centred in the bar's height.
 struct WindowChrome: NSViewRepresentable {
     let barHeight: CGFloat
-    @Binding var isFullScreen: Bool
+    /// Where the top bar's own content can start: a gap past the window buttons, whose
+    /// size differs between macOS versions, or the normal inset in full screen, where
+    /// there are none.
+    @Binding var leadingInset: CGFloat
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(barHeight: barHeight, isFullScreen: $isFullScreen)
+        Coordinator(barHeight: barHeight, leadingInset: $leadingInset)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -25,13 +28,13 @@ struct WindowChrome: NSViewRepresentable {
     @MainActor
     final class Coordinator {
         private let barHeight: CGFloat
-        private let isFullScreen: Binding<Bool>
+        private let leadingInset: Binding<CGFloat>
         private weak var window: NSWindow?
         private var observers: [NSObjectProtocol] = []
 
-        init(barHeight: CGFloat, isFullScreen: Binding<Bool>) {
+        init(barHeight: CGFloat, leadingInset: Binding<CGFloat>) {
             self.barHeight = barHeight
-            self.isFullScreen = isFullScreen
+            self.leadingInset = leadingInset
         }
 
         func attach(to window: NSWindow?) {
@@ -68,18 +71,14 @@ struct WindowChrome: NSViewRepresentable {
 
         private func layout() {
             guard let window else { return }
-            let fullScreen = window.styleMask.contains(.fullScreen)
-            if isFullScreen.wrappedValue != fullScreen {
-                let binding = isFullScreen
-                DispatchQueue.main.async {
-                    binding.wrappedValue = fullScreen
-                }
-            }
-            guard !fullScreen,
+            guard !window.styleMask.contains(.fullScreen),
                   let close = window.standardWindowButton(.closeButton),
                   let minimise = window.standardWindowButton(.miniaturizeButton),
                   let zoom = window.standardWindowButton(.zoomButton),
-                  let container = close.superview?.superview else { return }
+                  let container = close.superview?.superview else {
+                publish(inset: Theme.Space.x4)
+                return
+            }
             // Make the strip that holds the buttons as tall as the top bar, then centre
             // the buttons in it.
             var frame = container.frame
@@ -92,13 +91,24 @@ struct WindowChrome: NSViewRepresentable {
                     x: WindowChrome.buttonsLeading + CGFloat(index) * spacing,
                     y: ((barHeight - button.frame.height) / 2).rounded()))
             }
+            let buttonsEnd = WindowChrome.buttonsLeading + 2 * spacing + zoom.frame.width
+            publish(inset: (buttonsEnd + Theme.Space.x3).rounded())
+        }
+
+        private func publish(inset: CGFloat) {
+            guard abs(leadingInset.wrappedValue - inset) > 0.5 else { return }
+            let binding = leadingInset
+            DispatchQueue.main.async {
+                binding.wrappedValue = inset
+            }
         }
     }
 
-    /// Where the first window button starts, and how much room the three need. The
-    /// buttons end up as far from the window's left edge as from its top.
+    /// Where the first window button starts: as far from the window's left edge as the
+    /// buttons are from its top.
     static let buttonsLeading: CGFloat = 16
-    static let buttonsWidth: CGFloat = 84
+    /// The inset used until the buttons have been measured.
+    static let defaultInset: CGFloat = 88
 }
 
 private final class ChromeProbeView: NSView {

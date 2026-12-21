@@ -28,7 +28,7 @@ struct InspectorSection<Content: View>: View {
                 Spacer(minLength: 0)
                 if let onReset {
                     Button("Reset", action: onReset)
-                        .buttonStyle(EVSButtonStyle(kind: .quiet, size: .small))
+                        .evsButtonStyle(EVSButtonStyle(kind: .quiet, size: .small))
                         .disabled(!isModified)
                         .accessibilityLabel("Reset \(title)")
                         // The button's own padding would set its word in from the

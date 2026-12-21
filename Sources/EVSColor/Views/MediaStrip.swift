@@ -26,7 +26,7 @@ struct MediaStrip: View {
                             .font(Theme.Typography.small)
                     }
                 }
-                .buttonStyle(AddTileStyle())
+                .evsButtonStyle(AddTileStyle())
                 .padding(MediaStrip.ringGap)
                 .evsTooltip("Open photos, videos or LUTs  ⌘O")
             }
@@ -51,7 +51,7 @@ private struct AddTileStyle: ButtonStyle {
 
 private struct AddTileBody: View {
     let configuration: ButtonStyleConfiguration
-    @Environment(\.isFocused) private var isFocused
+    @Environment(\.buttonHasKeyboardFocus) private var isFocused
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
@@ -77,14 +77,16 @@ private struct MediaCell: View {
     @EnvironmentObject private var model: AppModel
     let item: MediaItem
     let isSelected: Bool
+    @Environment(\.isBehindModal) private var behindModal
     @State private var hovering = false
     @FocusState private var cellFocused: Bool
-    @FocusState private var removeFocused: Bool
+    @State private var removeFocused = false
 
     var body: some View {
         let size = MediaStrip.thumbnail
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)
         let ring = RoundedRectangle(cornerRadius: Theme.Radius.inner + MediaStrip.ringGap, style: .continuous)
+        let removeFocus = $removeFocused
         VStack(spacing: Theme.Space.x1) {
             ZStack {
                 if let thumbnail = item.thumbnail {
@@ -126,8 +128,7 @@ private struct MediaCell: View {
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(EVSBareButtonStyle(ring: Circle(), ringSize: CGSize(width: 16, height: 16)))
-                .focused($removeFocused)
+                .evsButtonStyle(EVSBareButtonStyle(ring: Circle(), ringSize: CGSize(width: 16, height: 16)))
                 // Shown for the pointer and for the keyboard alike.
                 .opacity(hovering || cellFocused || removeFocused ? 1 : 0)
                 .accessibilityLabel("Remove \(item.name) from the list")
@@ -135,11 +136,7 @@ private struct MediaCell: View {
             .padding(MediaStrip.ringGap)
             // The selection ring follows the picture's corners at a constant distance.
             .overlay(ring.strokeBorder(isSelected ? Theme.Palette.active : Color.clear, lineWidth: 2))
-            .overlay {
-                if cellFocused {
-                    FocusRing(shape: ring)
-                }
-            }
+            .overlay(FocusRingWhenFocused(shape: ring))
             Text(item.name)
                 .font(Theme.Typography.small)
                 .lineLimit(1)
@@ -152,7 +149,8 @@ private struct MediaCell: View {
         .onTapGesture {
             model.select(item.id)
         }
-        .focusable(interactions: .activate)
+        .onPreferenceChange(ButtonFocusWithin.self) { removeFocus.wrappedValue = $0 }
+        .focusable(!behindModal, interactions: .activate)
         .focused($cellFocused)
         .onKeyPress(keys: [.space, .return]) { _ in
             model.select(item.id)

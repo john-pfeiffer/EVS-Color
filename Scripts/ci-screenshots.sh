@@ -367,13 +367,13 @@ quit_app
 # is reached moves by one step, and nothing else changes.
 seed photo "$PHOTO_GRADE"
 launch -inspectorTab grade
-for i in $(seq 1 26); do
+for i in $(seq 1 38); do
   press "$KEY_TAB" 0.3
   press "$KEY_RIGHT" 0.3
   capture_small "k-grade-$(printf %02d "$i")"
 done
 quit_app
-echo "::notice title=Keyboard alone::after Tab and right arrow at 26 stops, Light and Colour are $(saved PHOTO basic) (they started as exposure -0.3, temperature 15, the rest 0)"
+echo "::notice title=Keyboard alone::after Tab and right arrow at 38 stops, Light and Colour are $(saved PHOTO basic) (they started as exposure -0.3, temperature 15, the rest 0)"
 
 # Tab through the Masks page: rows, their buttons, the switch and the shape choice.
 seed photo "$PHOTO_GRADE"
@@ -384,6 +384,17 @@ for i in $(seq 1 30); do
     capture_small "k-masks-$(printf %02d "$i")"
   fi
 done
+quit_app
+
+# With a dialog open, Tab stays inside it.
+seed movie "$VIDEO_GRADE"
+launch -inspectorTab grade
+press "$KEY_EXPORT" 2
+for i in $(seq 1 9); do
+  press "$KEY_TAB" 0.3
+  capture_small "k-dialog-$(printf %02d "$i")"
+done
+press "$KEY_ESCAPE" 1
 quit_app
 defaults write NSGlobalDomain AppleKeyboardUIMode -int 0
 

@@ -85,7 +85,7 @@ private struct Segment: View {
                 .frame(height: height)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(EVSBareButtonStyle(ring: RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)))
+        .evsButtonStyle(EVSBareButtonStyle(ring: RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)))
         .onHover { hovering = $0 }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -137,7 +137,7 @@ private struct EVSSwitchBody: View {
             .contentShape(Rectangle())
         }
         // The whole row is the target; the focus ring goes round the switch itself.
-        .buttonStyle(EVSBareButtonStyle(ring: Capsule(), ringSize: Self.switchSize, ringAlignment: .trailing))
+        .evsButtonStyle(EVSBareButtonStyle(ring: Capsule(), ringSize: Self.switchSize, ringAlignment: .trailing))
         .onHover { hovering = $0 }
         .accessibilityRepresentation {
             Toggle(isOn: configuration.$isOn) {

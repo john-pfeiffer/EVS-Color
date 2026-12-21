@@ -302,7 +302,7 @@ private struct MasksPage: View {
                                 Text("Add")
                             }
                         }
-                        .buttonStyle(EVSButtonStyle(kind: .secondary, size: .small, pressScale: true))
+                        .evsButtonStyle(EVSButtonStyle(kind: .secondary, size: .small, pressScale: true))
                     }
                     .disabled(masks.count >= GradeSettings.maxMasks)
                 }
@@ -357,17 +357,18 @@ private struct MaskRow: View {
     @EnvironmentObject private var model: AppModel
     let mask: MaskLayer
     let isSelected: Bool
+    @Environment(\.isBehindModal) private var behindModal
     @State private var hovering = false
     @FocusState private var rowFocused: Bool
-    @FocusState private var eyeFocused: Bool
-    @FocusState private var trashFocused: Bool
+    @State private var buttonFocused = false
 
     var body: some View {
         // The row's buttons keep their place and only fade in, so nothing moves. They
         // also show while the keyboard is on the row, so focus never lands on a button
         // that cannot be seen.
-        let showsActions = hovering || isSelected || rowFocused || eyeFocused || trashFocused
+        let showsActions = hovering || isSelected || rowFocused || buttonFocused
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.surface, style: .continuous)
+        let buttonFocus = $buttonFocused
         HStack(spacing: Theme.Space.x1) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .medium))
@@ -388,7 +389,6 @@ private struct MaskRow: View {
             ) {
                 model.updateMask(mask.id) { $0.enabled.toggle() }
             }
-            .focused($eyeFocused)
             // A mask that is switched off always shows it.
             .opacity(showsActions || !mask.enabled ? 1 : 0)
             EVSIconButton(
@@ -397,7 +397,6 @@ private struct MaskRow: View {
             ) {
                 model.removeMask(mask.id)
             }
-            .focused($trashFocused)
             .opacity(showsActions ? 1 : 0)
         }
         .padding(.leading, Theme.Space.x2)
@@ -405,15 +404,12 @@ private struct MaskRow: View {
         .frame(height: 32)
         // The buttons' radius plus the four points around them equals the row's radius.
         .background(shape.fill(isSelected ? Theme.Palette.surface : hovering ? Theme.Palette.hover : Color.clear))
-        .overlay {
-            if rowFocused {
-                FocusRing(shape: shape)
-            }
-        }
+        .overlay(FocusRingWhenFocused(shape: shape))
         .contentShape(Rectangle())
         .onTapGesture(perform: toggleSelection)
         .onHover { hovering = $0 }
-        .focusable(interactions: .activate)
+        .onPreferenceChange(ButtonFocusWithin.self) { buttonFocus.wrappedValue = $0 }
+        .focusable(!behindModal, interactions: .activate)
         .focused($rowFocused)
         .onKeyPress(keys: [.space, .return]) { _ in
             toggleSelection()

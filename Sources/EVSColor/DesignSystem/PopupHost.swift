@@ -436,6 +436,7 @@ struct EVSTipLabel: View {
 
 private struct TooltipModifier: ViewModifier {
     let text: String
+    @Environment(\.isBehindModal) private var behindModal
     @State private var anchor = AnchorBox()
     @State private var owner = UUID()
 
@@ -443,7 +444,7 @@ private struct TooltipModifier: ViewModifier {
         content
             .background(AnchorReader(box: anchor))
             .onHover { inside in
-                if inside {
+                if inside && !behindModal {
                     PopupCenter.shared.pointerEntered(owner: owner, text: text, anchor: anchor)
                 } else {
                     PopupCenter.shared.pointerExited(owner: owner)
@@ -501,7 +502,7 @@ struct EVSDropdown: View {
                         .foregroundStyle(Theme.Palette.textQuiet)
                 }
             }
-            .buttonStyle(EVSFieldButtonStyle())
+            .evsButtonStyle(EVSFieldButtonStyle())
             .accessibilityLabel(label.isEmpty ? title : "\(label), \(title)")
         }
     }

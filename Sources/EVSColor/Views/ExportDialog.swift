@@ -20,7 +20,7 @@ struct ExportDialog: View {
                 Button("Cancel") {
                     model.showExport = false
                 }
-                .buttonStyle(EVSButtonStyle(kind: .secondary, size: .large, pressScale: true))
+                .evsButtonStyle(EVSButtonStyle(kind: .secondary, size: .large, pressScale: true))
                 .keyboardShortcut(.cancelAction)
                 Button("Export…") {
                     model.showExport = false
@@ -29,7 +29,7 @@ struct ExportDialog: View {
                         model.runExport()
                     }
                 }
-                .buttonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true))
+                .evsButtonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true))
                 .keyboardShortcut(.defaultAction)
             }
             .padding(.top, Theme.Space.x2)

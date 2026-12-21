@@ -105,7 +105,7 @@ struct EVSToast: View {
                 Spacer(minLength: Theme.Space.x2)
                 if let actionTitle {
                     Button(actionTitle, action: onAction)
-                        .buttonStyle(EVSButtonStyle(kind: .secondary, size: .small))
+                        .evsButtonStyle(EVSButtonStyle(kind: .secondary, size: .small))
                 }
                 EVSIconButton(systemName: "xmark", label: "Dismiss", size: 24, glyphSize: 10, action: onDismiss)
             }
@@ -139,7 +139,7 @@ struct EVSProgressNotice: View {
                         .foregroundStyle(Theme.Palette.textTertiary)
                         .frame(width: 36, alignment: .trailing)
                     Button("Cancel", action: onCancel)
-                        .buttonStyle(EVSButtonStyle(kind: .secondary, size: .small))
+                        .evsButtonStyle(EVSButtonStyle(kind: .secondary, size: .small))
                 }
                 .padding(.leading, Theme.Space.x3)
                 .padding(.trailing, Theme.Space.x1)

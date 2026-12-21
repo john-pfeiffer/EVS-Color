@@ -7,12 +7,12 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
     @State private var isDropTarget = false
-    @State private var isFullScreen = false
+    @State private var barInset = WindowChrome.defaultInset
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                TopBar(viewer: model.viewer, isFullScreen: isFullScreen)
+                TopBar(viewer: model.viewer, leadingInset: barInset)
                 ViewerArea(viewer: model.viewer)
                 // Present whenever the list holds a video, so stepping between clips
                 // and stills does not resize the picture.
@@ -24,6 +24,10 @@ struct ContentView: View {
             InspectorView()
                 .hairline(.leading)
         }
+        // While a dialog is open, nothing behind it can be clicked or reached with Tab,
+        // and nothing behind it changes its look.
+        .allowsHitTesting(!model.isModalOpen)
+        .environment(\.isBehindModal, model.isModalOpen)
         .background(Theme.Palette.background)
         .overlay {
             if isDropTarget {
@@ -35,7 +39,7 @@ struct ContentView: View {
         }
         .overlay(ModalLayer())
         .overlay(PopupLayer(center: PopupCenter.shared))
-        .background(WindowChrome(barHeight: Theme.Size.bar, isFullScreen: $isFullScreen))
+        .background(WindowChrome(barHeight: Theme.Size.bar, leadingInset: $barInset))
         .ignoresSafeArea()
         .frame(minWidth: 940, minHeight: 600)
         .focusEffectDisabled()
@@ -53,31 +57,57 @@ struct ContentView: View {
 private struct TopBar: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var viewer: ViewerController
-    let isFullScreen: Bool
+    let leadingInset: CGFloat
 
     var body: some View {
-        let item = model.selectedItem
         HStack(spacing: Theme.Space.x2) {
-            if let item {
-                Text(item.name)
-                    .font(Theme.Typography.title)
-                    .foregroundStyle(Theme.Palette.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(1)
-                if let camera = item.camera {
-                    Text(camera)
-                        .font(Theme.Typography.body)
-                        .foregroundStyle(Theme.Palette.textQuiet)
-                        .lineLimit(1)
+            title
+            Spacer(minLength: Theme.Space.x3)
+            // The actions always keep their full size; a long name gives way instead.
+            actions
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+        }
+        .padding(.leading, leadingInset)
+        // The Export button is as far from the bar's end as from its top and bottom.
+        .padding(.trailing, Theme.Space.x2)
+        .frame(height: Theme.Size.bar)
+        .background(WindowDragArea())
+        .hairline(.bottom)
+    }
+
+    /// The file's name, with the camera after it while there is room for both.
+    @ViewBuilder private var title: some View {
+        if let item = model.selectedItem {
+            let name = Text(item.name)
+                .font(Theme.Typography.title)
+                .foregroundStyle(Theme.Palette.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if let camera = item.camera {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Theme.Space.x2) {
+                        name
+                        Text(camera)
+                            .font(Theme.Typography.body)
+                            .foregroundStyle(Theme.Palette.textQuiet)
+                            .lineLimit(1)
+                    }
+                    name
                 }
             } else {
-                Text("EVS Color")
-                    .font(Theme.Typography.title)
-                    .foregroundStyle(Theme.Palette.textTertiary)
+                name
             }
-            Spacer(minLength: Theme.Space.x3)
+        } else {
+            Text("EVS Color")
+                .font(Theme.Typography.title)
+                .foregroundStyle(Theme.Palette.textTertiary)
+        }
+    }
 
+    private var actions: some View {
+        let item = model.selectedItem
+        return HStack(spacing: Theme.Space.x2) {
             // The readout keeps its width whatever the number, so the buttons stay put.
             Text(viewer.layout.hasImage ? "\(viewer.layout.zoomPercent)%" : "")
                 .font(Theme.Typography.smallValue)
@@ -93,7 +123,7 @@ private struct TopBar: View {
                 }
                 .evsTooltip("One image pixel per screen pixel  ⌘1")
             }
-            .buttonStyle(EVSButtonStyle(kind: .quiet, size: .small))
+            .evsButtonStyle(EVSButtonStyle(kind: .quiet, size: .small))
             .disabled(!viewer.layout.hasImage)
 
             EVSIconButton(
@@ -113,23 +143,17 @@ private struct TopBar: View {
                             .foregroundStyle(item == nil ? Theme.Palette.textDisabled : Theme.Palette.textQuiet)
                     }
                 }
-                .buttonStyle(EVSButtonStyle(kind: .quiet))
+                .evsButtonStyle(EVSButtonStyle(kind: .quiet))
             }
             .disabled(item == nil)
 
             Button("Export") {
                 model.showExport = true
             }
-            .buttonStyle(EVSButtonStyle(kind: .primary, pressScale: true))
+            .evsButtonStyle(EVSButtonStyle(kind: .primary, pressScale: true))
             .disabled(item == nil || model.exportJob != nil)
             .evsTooltip("Export the selected file  ⌘E")
         }
-        .padding(.leading, isFullScreen ? Theme.Space.x4 : WindowChrome.buttonsWidth)
-        // The Export button is as far from the bar's end as from its top and bottom.
-        .padding(.trailing, Theme.Space.x2)
-        .frame(height: Theme.Size.bar)
-        .background(WindowDragArea())
-        .hairline(.bottom)
     }
 
     private var presetItems: [EVSMenuItem] {
@@ -241,7 +265,7 @@ private struct EmptyState: View {
             Button("Open…") {
                 model.openPanel()
             }
-            .buttonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true))
+            .evsButtonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true))
         }
         .padding(Theme.Space.x8)
     }
@@ -324,11 +348,11 @@ private struct PresetDialog: View {
                 Button("Cancel") {
                     model.showPresetPrompt = false
                 }
-                .buttonStyle(EVSButtonStyle(kind: .secondary, size: .large, pressScale: true))
+                .evsButtonStyle(EVSButtonStyle(kind: .secondary, size: .large, pressScale: true))
                 .keyboardShortcut(.cancelAction)
                 // The width is fixed so the button row does not move when the word changes.
                 Button(replaces ? "Replace" : "Save", action: save)
-                    .buttonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true, minWidth: 56))
+                    .evsButtonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true, minWidth: 56))
                     .keyboardShortcut(.defaultAction)
                     .disabled(trimmed.isEmpty)
             }
@@ -359,7 +383,7 @@ private struct AlertDialog: View {
                 Button("OK") {
                     model.alert = nil
                 }
-                .buttonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true, minWidth: 56))
+                .evsButtonStyle(EVSButtonStyle(kind: .primary, size: .large, pressScale: true, minWidth: 56))
                 .keyboardShortcut(.defaultAction)
             }
         }

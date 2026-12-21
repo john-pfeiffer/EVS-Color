@@ -19,6 +19,7 @@ struct EVSSlider: View {
     var onReset: (() -> Void)?
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isBehindModal) private var behindModal
     @Environment(\.forcedInteraction) private var forced
     @State private var hovering = false
     @State private var anchor: DragAnchor?
@@ -86,7 +87,7 @@ struct EVSSlider: View {
         }
         .frame(height: 20)
         .onHover { hovering = $0 }
-        .focusable(isEnabled, interactions: .activate)
+        .focusable(isEnabled && !behindModal, interactions: .activate)
         .focused($keyboardFocused)
         .onKeyPress(keys: [.leftArrow, .rightArrow, .downArrow, .upArrow]) { press in
             let direction: Double = press.key == .leftArrow || press.key == .downArrow ? -1 : 1
