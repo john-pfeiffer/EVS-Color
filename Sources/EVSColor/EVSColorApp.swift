@@ -17,6 +17,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The app's window, or the component gallery when launched with `-gallery <page>`.
+private struct RootView: View {
+    private let galleryPage = UserDefaults.standard.integer(forKey: "gallery")
+
+    var body: some View {
+        if galleryPage > 0 {
+            GalleryView(page: galleryPage)
+        } else {
+            ContentView()
+        }
+    }
+}
+
 @main
 struct EVSColorApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -24,10 +37,11 @@ struct EVSColorApp: App {
 
     var body: some Scene {
         Window("EVS Color", id: "main") {
-            ContentView()
+            RootView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1360, height: 860)
         .commands {
             CommandGroup(replacing: .newItem) {

@@ -15,7 +15,10 @@ MASK_ID="11111111-2222-3333-4444-555555555555"
 mkdir -p "$OUT" "$SUPPORT/LUTs"
 
 swift build -c release --product evs-sample || exit 1
-"$(swift build -c release --show-bin-path)/evs-sample" "$SAMPLES" || exit 1
+swift build -c release --product evs-pointer || exit 1
+BIN="$(swift build -c release --show-bin-path)"
+"$BIN/evs-sample" "$SAMPLES" || exit 1
+POINTER="$BIN/evs-pointer"
 
 # A small creative LUT for the LUT library: warm highlights, cool shadows.
 python3 - "$SUPPORT/LUTs/Warm Cool.cube" <<'PY'
@@ -85,6 +88,48 @@ quit_app() {
   pkill -x EVSColor
   sleep 2
 }
+
+# Real mouse input. Positions are window points from the window's top-left corner.
+WIN_X=0
+WIN_Y=26
+pointer() {
+  local command="$1"
+  shift
+  local args=()
+  while [ "$#" -ge 2 ]; do
+    args+=("$(( $1 + WIN_X ))" "$(( $2 + WIN_Y ))")
+    shift 2
+  done
+  "$POINTER" "$command" "${args[@]}" || echo "note: pointer $command failed"
+  sleep "${POINTER_PAUSE:-1}"
+}
+"$POINTER" check
+
+# The component gallery: every control in every state.
+WIN_W="${SCREEN_W:-1024}"
+launch -gallery 1
+capture g1-basics
+pointer move $(( WIN_W - 45 )) 24
+capture g1-hover-export
+pointer move $(( WIN_W - 203 )) 24
+POINTER_PAUSE=2 pointer move $(( WIN_W - 204 )) 24
+capture g1-tooltip
+pointer click $(( WIN_W - 128 )) 24
+capture g1-menu-open
+press 'tell application "System Events" to key code 125' 1
+press 'tell application "System Events" to key code 125' 1
+capture g1-menu-keyboard
+press 'tell application "System Events" to key code 53' 1
+capture g1-menu-closed
+quit_app
+
+launch -gallery 2
+capture g2-controls
+quit_app
+
+launch -gallery 3
+capture g3-overlays
+quit_app
 
 # Sections of the inspector can start collapsed, to bring the lower ones into view.
 UPPER_CLOSED=(-section.Input NO -section.Light NO -section.Colour NO "-section.Colour Wheels" NO)
