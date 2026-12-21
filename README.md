@@ -5,7 +5,10 @@ log footage (Fujifilm F-Log, GoPro GP-Log) to a normal picture, and gives you a 
 list of controls, LUTs, a few effects and simple masks. Everything is drawn on the GPU,
 so a slider moves the picture on the next screen refresh.
 
-It needs an Apple Silicon or Intel Mac running macOS 14 or later.
+![An F-Log clip converted and graded](Docs/screenshot-video.png)
+
+It needs a Mac running macOS 14 or later. The downloadable build is for Apple Silicon
+and is built and tested on macOS 15 and 26.
 
 ## Getting the app
 
@@ -42,8 +45,13 @@ That leaves `build/EVS Color.app`, which you can double-click or move to Applica
 6. **Masks.** Add a radial, linear-gradient or luminance-range mask, drag its handles
    in the viewer, and give it its own exposure, contrast, saturation, temperature and
    tint. Up to eight per file.
+
+   ![A radial mask with its handles](Docs/screenshot-masks.png)
+
 7. **Export** with ⌘E. Video is written as HEVC 10-bit, H.264 or ProRes 422 HQ with
-   the original audio; photos as JPEG, HEIC, 16-bit TIFF or PNG.
+   the original audio; photos as JPEG, HEIC, 16-bit TIFF or PNG. A `.mov` keeps the
+   camera's audio untouched. An `.mp4` cannot hold the X-T4's uncompressed audio, so
+   there it is converted to AAC.
 
 LUTs you import are copied into the app's library and stay available. Dropping a
 `.cube` file on the window imports it too.
@@ -89,6 +97,7 @@ One Swift package, no Xcode project:
 | `EVSColorRender` | Metal renderer and shaders (compiled at run time from Swift strings), video frame textures, photo loading, photo and video export. |
 | `EVSColor` | The SwiftUI app. |
 | `evs-ref` | A command-line tool that grades a PPM image through the CPU reference. |
+| `evs-sample` | Writes a sample photo and a short F-Log clip with audio, for trying the app without camera files. |
 
 ```bash
 swift test
@@ -96,3 +105,7 @@ swift test
 
 runs everything. On a Mac that includes the GPU tests, which compare the shader's
 output with the CPU reference pixel by pixel and round-trip real video encodes.
+
+The GitHub build also launches the packaged app on the sample media, takes
+screenshots of it, and exports a video and a photo through the interface. Those are
+in the run's `screenshots` artifact.
