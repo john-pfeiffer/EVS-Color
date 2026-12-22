@@ -99,9 +99,7 @@ struct ContentView: View {
         .background(WindowChrome(barHeight: Theme.Size.bar, leadingInset: $barInset, onFullScreen: { [model] in
             model.setFullScreen($0)
         }, onArranged: { [model] in
-            model.viewer.drawNow(windowWillBe: $0)
-        }, onSettled: { [model] in
-            model.viewer.endTransition()
+            model.viewer.drawNow()
         }))
         .ignoresSafeArea()
         .frame(minWidth: 940, minHeight: 600)

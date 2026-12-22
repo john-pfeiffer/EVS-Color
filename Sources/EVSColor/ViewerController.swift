@@ -210,22 +210,8 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     /// at the display's next refresh. For the moments when macOS takes a picture of the
     /// window to animate, going into and out of full screen: a frame drawn for the old
     /// layout would be stretched to the new one for the length of the transition.
-    ///
-    /// `destination` is the size the window is on its way to. The frame is drawn at the
-    /// size the picture's area will have then, so what macOS animates already has its
-    /// final shape and nothing settles when the transition ends.
-    func drawNow(windowWillBe destination: CGSize? = nil) {
+    func drawNow() {
         guard let view, let layer = view.layer as? CAMetalLayer else { return }
-        if let destination, let window = view.window {
-            // What surrounds the picture keeps its size while the window changes.
-            let width = destination.width - (window.frame.width - view.bounds.width)
-            let height = destination.height - (window.frame.height - view.bounds.height)
-            if width >= 1, height >= 1 {
-                let scale = window.backingScaleFactor
-                view.autoResizeDrawable = false
-                view.drawableSize = CGSize(width: (width * scale).rounded(), height: (height * scale).rounded())
-            }
-        }
         dirty = true
         presentsNow = true
         layer.presentsWithTransaction = true
@@ -234,16 +220,6 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
             layer?.presentsWithTransaction = false
             self?.presentsNow = false
         }
-    }
-
-    /// The transition is over: frames are drawn at the view's own size again.
-    func endTransition() {
-        guard let view else { return }
-        if !view.autoResizeDrawable {
-            view.autoResizeDrawable = true
-            view.drawableSize = view.convertToBacking(view.bounds.size)
-        }
-        dirty = true
     }
 
     func draw(in view: MTKView) {

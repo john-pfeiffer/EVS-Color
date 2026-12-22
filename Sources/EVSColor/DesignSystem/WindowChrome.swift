@@ -15,16 +15,11 @@ struct WindowChrome: NSViewRepresentable {
     /// Told as soon as the window starts to enter or leave full screen.
     var onFullScreen: (Bool) -> Void = { _ in }
     /// Called during that transition each time the window has been laid out afresh,
-    /// for anything that draws itself and must be redrawn there and then. It is given
-    /// the size the window is heading for, when that is known.
-    var onArranged: (CGSize?) -> Void = { _ in }
-    /// Called when the transition has ended.
-    var onSettled: () -> Void = {}
+    /// for anything that draws itself and must be redrawn there and then.
+    var onArranged: () -> Void = {}
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(
-            barHeight: barHeight, leadingInset: $leadingInset,
-            onFullScreen: onFullScreen, onArranged: onArranged, onSettled: onSettled)
+        Coordinator(barHeight: barHeight, leadingInset: $leadingInset, onFullScreen: onFullScreen, onArranged: onArranged)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -43,8 +38,7 @@ struct WindowChrome: NSViewRepresentable {
         private let barHeight: CGFloat
         private let leadingInset: Binding<CGFloat>
         private let onFullScreen: (Bool) -> Void
-        private let onArranged: (CGSize?) -> Void
-        private let onSettled: () -> Void
+        private let onArranged: () -> Void
         private weak var window: NSWindow?
         private var observers: [NSObjectProtocol] = []
         private var watched: [ObjectIdentifier] = []
@@ -52,22 +46,15 @@ struct WindowChrome: NSViewRepresentable {
         private var correctionsThisTurn = 0
         private var windowedInset = WindowChrome.defaultInset
         private var isInTransition = false
-        private var transition = 0
-        /// The window's size before it went into full screen, to come back to.
-        private var windowedSize: CGSize?
-        /// The size the window is on its way to during a transition.
-        private var destination: CGSize?
 
         init(
             barHeight: CGFloat, leadingInset: Binding<CGFloat>,
-            onFullScreen: @escaping (Bool) -> Void, onArranged: @escaping (CGSize?) -> Void,
-            onSettled: @escaping () -> Void
+            onFullScreen: @escaping (Bool) -> Void, onArranged: @escaping () -> Void
         ) {
             self.barHeight = barHeight
             self.leadingInset = leadingInset
             self.onFullScreen = onFullScreen
             self.onArranged = onArranged
-            self.onSettled = onSettled
         }
 
         func attach(to window: NSWindow?) {
@@ -136,45 +123,13 @@ struct WindowChrome: NSViewRepresentable {
         }
 
         private func fullScreenChanged(to fullScreen: Bool, isStart: Bool) {
-            guard isStart else {
-                onFullScreen(fullScreen)
-                settle()
-                return
-            }
-            if fullScreen, let window {
-                windowedSize = window.frame.size
-                // A full-screen window stops short of a camera housing in the display.
-                destination = window.screen.map { screen in
-                    let insets = screen.safeAreaInsets
-                    return CGSize(
-                        width: screen.frame.width - insets.left - insets.right,
-                        height: screen.frame.height - insets.top - insets.bottom)
-                }
-            } else {
-                destination = windowedSize
-            }
             onFullScreen(fullScreen)
-            isInTransition = true
-            transition += 1
-            // Should the transition never report its end, stop waiting for it.
-            let started = transition
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.isInTransition, self.transition == started else { return }
-                    self.settle()
-                }
-            }
+            isInTransition = isStart
+            guard isStart else { return }
             // In full screen there are no window buttons for the top bar to clear.
             leadingInset.wrappedValue = fullScreen ? Theme.Space.x4 : windowedInset
             arrangeNow()
             chromeLog.debug("full screen \(fullScreen ? "entering" : "leaving", privacy: .public)")
-        }
-
-        private func settle() {
-            guard isInTransition else { return }
-            isInTransition = false
-            destination = nil
-            onSettled()
         }
 
         /// macOS takes its pictures of the window for the transition straight after the
@@ -183,7 +138,7 @@ struct WindowChrome: NSViewRepresentable {
         private func arrangeNow() {
             guard let window else { return }
             window.contentView?.layoutSubtreeIfNeeded()
-            onArranged(destination)
+            onArranged()
             window.displayIfNeeded()
         }
 
