@@ -539,17 +539,26 @@ press "$KEY_FOCUS" 2
 capture f7-panels-kept
 press "$KEY_FOCUS" 2
 capture f8-focus-again
+# The panels are out of view: Tab must not wander into them. If it did, the right arrow
+# would move whichever slider it landed on.
+for i in 1 2 3 4 5 6; do
+  press "$KEY_TAB" 0.3
+  press "$KEY_RIGHT" 0.3
+done
+sleep 2
+capture f8b-after-tab
+HIDDEN="$(saved PHOTO basic)"
 press "$KEY_ESCAPE" 4
 capture f9-back-in-a-window
 quit_app
-echo "::notice title=Focus mode::a slider dragged in the inspector brought in from the edge: exposure -0.3 -> $(saved PHOTO basic exposure) (expected about 1.69)"
+echo "::notice title=Focus mode::a slider dragged in the inspector brought in from the edge: exposure -0.3 -> $(saved PHOTO basic exposure) (expected about 1.69). After six Tabs and right arrows with the panels hidden, Light and Colour were $HIDDEN (expected exposure about 1.69, temperature 15, nothing else)"
 
 # The same on video, recorded: into full screen, each panel in and out, and back.
 seed movie "$VIDEO_GRADE"
 launch -inspectorTab grade
-screencapture -x -v -V 19 "$OUT/motion-focus.mov" &
+screencapture -x -v -V 23 "$OUT/motion-focus.mov" &
 RECORDER=$!
-( sleep 32; kill "$RECORDER" 2>/dev/null ) &
+( sleep 36; kill "$RECORDER" 2>/dev/null ) &
 sleep 2
 enter_full_screen 3
 full_screen_frame
@@ -572,9 +581,9 @@ if defaults write com.apple.universalaccess reduceMotion -bool true 2>/dev/null;
   sleep 1
   seed photo "$PHOTO_GRADE"
   launch -inspectorTab grade
-  screencapture -x -v -V 20 "$OUT/motion-reduced.mov" &
+  screencapture -x -v -V 23 "$OUT/motion-reduced.mov" &
   RECORDER=$!
-  ( sleep 32; kill "$RECORDER" 2>/dev/null ) &
+  ( sleep 36; kill "$RECORDER" 2>/dev/null ) &
   sleep 1.5
   POINTER_PAUSE=0 pointer click "$PRESETS_X" "$BAR_Y"
   sleep 1

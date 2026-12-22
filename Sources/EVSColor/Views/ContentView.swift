@@ -99,7 +99,9 @@ struct ContentView: View {
         .background(WindowChrome(barHeight: Theme.Size.bar, leadingInset: $barInset, onFullScreen: { [model] in
             model.setFullScreen($0)
         }, onArranged: { [model] in
-            model.viewer.drawNow()
+            model.viewer.drawNow(windowWillBe: $0)
+        }, onSettled: { [model] in
+            model.viewer.endTransition()
         }))
         .ignoresSafeArea()
         .frame(minWidth: 940, minHeight: 600)
@@ -195,7 +197,9 @@ private struct EdgeZone: View {
     let edge: Edge
     let onHover: (Bool) -> Void
 
-    private static let depth: CGFloat = 6
+    /// Deep enough to reach without pressing the pointer into the screen's edge, where
+    /// the Dock or a second display may be waiting.
+    private static let depth: CGFloat = 12
 
     var body: some View {
         Color.clear
