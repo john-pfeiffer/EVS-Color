@@ -341,6 +341,7 @@ capture 5i-echo-playing
 quit_app
 echo "::notice title=Effects::blur centre 0.5, 0.5 -> $EFFECT_CENTER (expected about 0.7, 0.3); its switch: $EFFECT_OFF (expected False, 45), then $EFFECT_ON (expected True, 45); $(grep -c 'echo: [1-9][0-9]* earlier frames read' "$OUT/window.log") times earlier frames were read for the echo (expected 2)"
 
+seed photo "$PHOTO_GRADE"
 launch -inspectorTab masks
 capture 6-photo-masks
 # The radial mask's centre handle: hover it, then drag it down and to the left.
