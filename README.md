@@ -221,8 +221,9 @@ the system's own.
 
 ## Not in this version
 
-Mask tracking and keyframes, curves, colour-range (HSL) selections, batch export,
-and exporting a grade as a `.cube` file.
+Mask tracking and keyframes, curves, picking a colour range out of the picture (the
+colour mixer works on eight fixed colours), more than one change of speed in a clip,
+batch export, and exporting a grade as a `.cube` file.
 
 ## For developers
 
