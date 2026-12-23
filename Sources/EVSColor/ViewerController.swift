@@ -642,9 +642,9 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
 
     /// Tells the viewer where the pointer is (nil when it has left), for the hover highlight.
     func pointerMoved(to p: CGPoint?) {
-        let handle = p.flatMap { handle(at: $0) }
-        if handle != hoveredHandle {
-            hoveredHandle = handle
+        let under = p.flatMap { self.handle(at: $0) }
+        if under != hoveredHandle {
+            hoveredHandle = under
         }
     }
 
