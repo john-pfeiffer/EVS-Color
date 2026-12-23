@@ -1,0 +1,76 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Toolchain
+        run: |
+          INFO="$(sw_vers -productVersion) / $(xcodebuild -version | tr '\n' ' ') / $(swift --version 2>&1 | head -n 1) / $(uname -m)"
+          echo "::notice title=Toolchain ${{ matrix.os }}::$INFO"
+
+      - name: Build
+        run: Scripts/ci-run.sh swift build
+
+      - name: Test
+        run: |
+          Scripts/ci-run.sh swift test
+          SUMMARY="$(grep -E "Executed [0-9]+ tests" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^[[:space:]]*//')"
+          echo "::notice title=Tests ${{ matrix.os }}::${SUMMARY:-no summary found}"
+
+      - name: Package app
+        run: Scripts/ci-run.sh Scripts/make-app.sh
+
+      - name: Launch smoke test
+        run: |
+          "build/EVS Color.app/Contents/MacOS/EVSColor" &
+          PID=$!
+          sleep 8
+          if kill -0 "$PID" 2>/dev/null; then
+            echo "::notice title=Smoke ${{ matrix.os }}::app stayed up for 8s"
+            kill "$PID"
+          else
+            wait "$PID"
+            echo "::error title=Smoke ${{ matrix.os }}::app exited early with status $?"
+            exit 1
+          fi
+
+      # Pictures of the running app, for reviewing the interface from a build.
+      - name: Screenshots
+        if: matrix.os == 'macos-26'
+        continue-on-error: true
+        run: Scripts/ci-screenshots.sh build/screenshots
+
+      - uses: actions/upload-artifact@v6
+        if: matrix.os == 'macos-26'
+        continue-on-error: true
+        with:
+          name: screenshots
+          path: build/screenshots
+          if-no-files-found: warn
+
+      # One download for people: the build made on the newest macOS.
+      - uses: actions/upload-artifact@v6
+        if: matrix.os == 'macos-26'
+        with:
+          name: EVS-Color
+          path: build/EVS-Color.zip
+          if-no-files-found: error

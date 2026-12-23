@@ -1,0 +1,323 @@
+import AVFoundation
+import CoreGraphics
+import EVSColorCore
+import ImageIO
+import Metal
+import UniformTypeIdentifiers
+import XCTest
+@testable import EVSColorRender
+
+final class MediaTests: XCTestCase {
+    // MARK: Photos
+
+    /// A 64×32 picture with four coloured quadrants: red, green / blue, yellow.
+    func quadrantImage() throws -> CGImage {
+        let w = 64, h = 32
+        var bytes = [UInt8](repeating: 255, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let c: (UInt8, UInt8, UInt8)
+                switch (x < w / 2, y < h / 2) {
+                case (true, true): c = (255, 0, 0)
+                case (false, true): c = (0, 255, 0)
+                case (true, false): c = (0, 0, 255)
+                case (false, false): c = (255, 255, 0)
+                }
+                let i = (y * w + x) * 4
+                bytes[i] = c.0
+                bytes[i + 1] = c.1
+                bytes[i + 2] = c.2
+            }
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData))
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        return try XCTUnwrap(CGImage(
+            width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    }
+
+    func writeImage(_ image: CGImage, type: UTType, orientation: Int? = nil) throws -> URL {
+        let ext = type.preferredFilenameExtension ?? "img"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("evs-photo-\(UUID().uuidString).\(ext)")
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
+        var props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 1.0]
+        if let o = orientation { props[kCGImagePropertyOrientation] = o }
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return url
+    }
+
+    /// Reads the base level of a loaded photo back as RGBA floats.
+    func readPhoto(_ photo: LoadedPhoto, _ r: Renderer) throws -> [Float] {
+        var options = FrameOptions(settings: GradeSettings())
+        options.ditherAmplitude = 0
+        return Renderer.readPixels(try r.renderImage(source: photo.source, options: options))
+    }
+
+    let red = Vec3(1, 0, 0), green = Vec3(0, 1, 0), blue = Vec3(0, 0, 1), yellow = Vec3(1, 1, 0)
+
+    func testPhotoLoadsUpright() throws {
+        let r = try makeRenderer()
+        let loader = PhotoLoader(device: r.device)
+        let url = try writeImage(try quadrantImage(), type: .png)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let photo = try loader.load(url: url)
+        XCTAssertEqual(photo.width, 64)
+        XCTAssertEqual(photo.height, 32)
+        let px = try readPhoto(photo, r)
+        assertColor(pixel(px, 64, 8, 8), red, accuracy: 0.02, "top-left")
+        assertColor(pixel(px, 64, 56, 8), green, accuracy: 0.02, "top-right")
+        assertColor(pixel(px, 64, 8, 24), blue, accuracy: 0.02, "bottom-left")
+        assertColor(pixel(px, 64, 56, 24), yellow, accuracy: 0.02, "bottom-right")
+    }
+
+    func testPhotoOrientationTagIsApplied() throws {
+        let r = try makeRenderer()
+        let loader = PhotoLoader(device: r.device)
+        // EXIF orientation 6: the stored picture must be turned 90° clockwise to view.
+        let url = try writeImage(try quadrantImage(), type: .tiff, orientation: 6)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let photo = try loader.load(url: url)
+        XCTAssertEqual(photo.width, 32)
+        XCTAssertEqual(photo.height, 64)
+        let px = try readPhoto(photo, r)
+        assertColor(pixel(px, 32, 8, 8), blue, accuracy: 0.02, "top-left")
+        assertColor(pixel(px, 32, 24, 8), red, accuracy: 0.02, "top-right")
+        assertColor(pixel(px, 32, 8, 56), yellow, accuracy: 0.02, "bottom-left")
+        assertColor(pixel(px, 32, 24, 56), green, accuracy: 0.02, "bottom-right")
+    }
+
+    func testPhotoExportRoundTrip() throws {
+        let r = try makeRenderer()
+        let loader = PhotoLoader(device: r.device)
+        let sourceURL = try writeImage(try quadrantImage(), type: .png)
+        defer { try? FileManager.default.removeItem(at: sourceURL) }
+        let photo = try loader.load(url: sourceURL)
+        var options = FrameOptions(settings: GradeSettings())
+        options.settings.basic.saturation = -100
+        options.ditherAmplitude = 0
+        let rendered = try r.renderImage(source: photo.source, options: options)
+        let expected = ReferencePipeline(settings: options.settings).grade(red)
+
+        for format in PhotoFormat.allCases {
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent("evs-out-\(UUID().uuidString).\(format.fileExtension)")
+            defer { try? FileManager.default.removeItem(at: out) }
+            try PhotoExporter.write(texture: rendered, to: out, format: format, quality: 0.95, metadataFrom: sourceURL)
+            let back = try loader.load(url: out)
+            XCTAssertEqual(back.width, 64, "\(format)")
+            XCTAssertEqual(back.height, 32, "\(format)")
+            let px = try readPhoto(back, r)
+            assertColor(pixel(px, 64, 8, 8), expected, accuracy: 0.03, "\(format) top-left")
+        }
+    }
+
+    func testUnreadablePhotoThrows() throws {
+        let r = try makeRenderer()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("evs-not-an-image-\(UUID().uuidString).jpg")
+        try Data("not an image".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertThrowsError(try PhotoLoader(device: r.device).load(url: url))
+    }
+
+    // MARK: Video
+
+    func barCentre(_ movie: DecodedMovie, _ bar: Int, vertical: Bool = false) -> Vec3 {
+        if vertical {
+            let bh = movie.height / testBars.count
+            return pixel(movie.firstFrame, movie.width, movie.width / 2, bar * bh + bh / 2)
+        }
+        let bw = movie.width / testBars.count
+        return pixel(movie.firstFrame, movie.width, bar * bw + bw / 2, movie.height / 2)
+    }
+
+    func testTestMovieIsWhatWeThinkItIs() async throws {
+        let url = try makeTestMovie()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let movie = try await decodeMovie(url)
+        XCTAssertEqual(movie.frameCount, 12)
+        XCTAssertEqual(movie.width, 320)
+        for (i, bar) in testBars.enumerated() {
+            assertColor(barCentre(movie, i), expectedRGB(forBar: bar), accuracy: 0.02, "source bar \(i)")
+        }
+    }
+
+    func testVideoExportRoundTrip() async throws {
+        _ = try makeRenderer()
+        let sourceURL = try makeTestMovie()
+        defer { try? FileManager.default.removeItem(at: sourceURL) }
+
+        for codec in VideoExportOptions.Codec.allCases {
+            var options = VideoExportOptions()
+            options.codec = codec
+            options.quality = .maximum
+            let out = FileManager.default.temporaryDirectory.appendingPathComponent("evs-export-\(UUID().uuidString).mov")
+            defer { try? FileManager.default.removeItem(at: out) }
+            try await VideoExporter().export(
+                source: sourceURL, destination: out, settings: GradeSettings(), techLUT: nil, lookLUT: nil,
+                options: options, progress: { _ in })
+            let movie = try await decodeMovie(out)
+            XCTAssertEqual(movie.frameCount, 12, "\(codec) frame count")
+            XCTAssertEqual(movie.width, 320, "\(codec) width")
+            XCTAssertEqual(movie.height, 180, "\(codec) height")
+            for (i, bar) in testBars.enumerated() {
+                assertColor(barCentre(movie, i), saturate3(expectedRGB(forBar: bar)), accuracy: 0.03, "\(codec) bar \(i)")
+            }
+        }
+    }
+
+    func testVideoExportAppliesGradeAndLUT() async throws {
+        _ = try makeRenderer()
+        let sourceURL = try makeTestMovie()
+        defer { try? FileManager.default.removeItem(at: sourceURL) }
+        var settings = GradeSettings()
+        settings.basic.exposure = -1
+        settings.look.lut = "swap"
+        let look = CubeLUT.generate(size: 9) { c in Vec3(c.z, c.y, c.x) }
+        let reference = ReferencePipeline(settings: settings, lookLUT: look)
+
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("evs-graded-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: out) }
+        var options = VideoExportOptions()
+        options.container = .mp4
+        options.quality = .maximum
+        var lastProgress = 0.0
+        try await VideoExporter().export(
+            source: sourceURL, destination: out, settings: settings, techLUT: nil, lookLUT: look,
+            options: options, progress: { lastProgress = $0 })
+        let movie = try await decodeMovie(out)
+        XCTAssertEqual(movie.frameCount, 12)
+        for (i, bar) in testBars.enumerated() {
+            let expected = reference.grade(saturate3(expectedRGB(forBar: bar)))
+            assertColor(barCentre(movie, i), expected, accuracy: 0.03, "graded bar \(i)")
+        }
+        // The red bar must have become blue: proof the look LUT ran.
+        let red = barCentre(movie, 2)
+        XCTAssertGreaterThan(red.z, red.x + 0.2)
+        XCTAssertGreaterThan(lastProgress, 0)
+    }
+
+    func testRotatedVideoIsExportedUpright() async throws {
+        _ = try makeRenderer()
+        // A clip flagged as needing a quarter turn clockwise, as a camera held vertically writes.
+        let sourceURL = try makeTestMovie(transform: CGAffineTransform(rotationAngle: .pi / 2))
+        defer { try? FileManager.default.removeItem(at: sourceURL) }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("evs-rotated-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: out) }
+        var options = VideoExportOptions()
+        options.codec = .proRes422HQ
+        try await VideoExporter().export(
+            source: sourceURL, destination: out, settings: GradeSettings(), techLUT: nil, lookLUT: nil,
+            options: options, progress: { _ in })
+        let movie = try await decodeMovie(out)
+        XCTAssertEqual(movie.width, 180)
+        XCTAssertEqual(movie.height, 320)
+        // Turned clockwise, the leftmost bar ends up at the top.
+        for (i, bar) in testBars.enumerated() {
+            assertColor(barCentre(movie, i, vertical: true), saturate3(expectedRGB(forBar: bar)), accuracy: 0.03, "rotated bar \(i)")
+        }
+        let track = try await AVURLAsset(url: out).loadTracks(withMediaType: .video).first
+        let transform = try await XCTUnwrap(track).load(.preferredTransform)
+        XCTAssertEqual(VideoGeometry.quarterTurns(for: transform), 0, "rotation is baked in, not flagged")
+    }
+
+    // MARK: Audio
+
+    func runExport(_ source: URL, codec: VideoExportOptions.Codec, container: VideoExportOptions.Container) async throws -> URL {
+        var options = VideoExportOptions()
+        options.codec = codec
+        options.container = container
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("evs-audio-\(UUID().uuidString).\(options.effectiveContainer.fileExtension)")
+        try await VideoExporter().export(
+            source: source, destination: out, settings: GradeSettings(), techLUT: nil, lookLUT: nil,
+            options: options, progress: { _ in })
+        return out
+    }
+
+    func testTestMovieHasAudibleAudio() async throws {
+        let url = try makeTestMovie(audio: .pcm)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let audio = try await decodeAudio(url)
+        XCTAssertEqual(audio.trackCount, 1)
+        XCTAssertEqual(audio.formatID, kAudioFormatLinearPCM)
+        XCTAssertEqual(audio.seconds, 0.5, accuracy: 0.02)
+        // A sine of amplitude 8000 has an RMS of about 5660.
+        XCTAssertEqual(audio.rms, 5657, accuracy: 300)
+    }
+
+    func testExportKeepsUncompressedAudioInMov() async throws {
+        _ = try makeRenderer()
+        let source = try makeTestMovie(audio: .pcm)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let out = try await runExport(source, codec: .hevc10, container: .mov)
+        defer { try? FileManager.default.removeItem(at: out) }
+        let audio = try await decodeAudio(out)
+        XCTAssertEqual(audio.trackCount, 1)
+        XCTAssertEqual(audio.formatID, kAudioFormatLinearPCM, "audio is copied, not re-encoded")
+        XCTAssertEqual(audio.seconds, 0.5, accuracy: 0.02)
+        XCTAssertEqual(audio.rms, 5657, accuracy: 300)
+        let movie = try await decodeMovie(out)
+        XCTAssertEqual(movie.frameCount, 12)
+    }
+
+    func testExportConvertsUncompressedAudioForMP4() async throws {
+        _ = try makeRenderer()
+        // MP4 cannot hold the camera's PCM audio, so it is encoded as AAC.
+        let source = try makeTestMovie(audio: .pcm)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let out = try await runExport(source, codec: .h264, container: .mp4)
+        defer { try? FileManager.default.removeItem(at: out) }
+        XCTAssertEqual(out.pathExtension, "mp4")
+        let audio = try await decodeAudio(out)
+        XCTAssertEqual(audio.trackCount, 1)
+        XCTAssertEqual(audio.formatID, kAudioFormatMPEG4AAC)
+        XCTAssertEqual(audio.seconds, 0.5, accuracy: 0.08)
+        XCTAssertEqual(audio.rms, 5657, accuracy: 1200)
+        let movie = try await decodeMovie(out)
+        XCTAssertEqual(movie.frameCount, 12)
+    }
+
+    func testExportPassesCompressedAudioThrough() async throws {
+        _ = try makeRenderer()
+        let source = try makeTestMovie(audio: .aac)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let original = try await decodeAudio(source)
+        XCTAssertEqual(original.formatID, kAudioFormatMPEG4AAC)
+        for container in VideoExportOptions.Container.allCases {
+            let out = try await runExport(source, codec: .hevc10, container: container)
+            defer { try? FileManager.default.removeItem(at: out) }
+            let audio = try await decodeAudio(out)
+            XCTAssertEqual(audio.trackCount, 1, "\(container)")
+            XCTAssertEqual(audio.formatID, kAudioFormatMPEG4AAC, "\(container)")
+            XCTAssertEqual(audio.seconds, original.seconds, accuracy: 0.1, "\(container)")
+            XCTAssertEqual(audio.rms, original.rms, accuracy: max(original.rms * 0.1, 50), "\(container)")
+        }
+    }
+
+    func testExportOfMissingFileFails() async {
+        let missing = URL(fileURLWithPath: "/nonexistent/evs-missing.mov")
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("evs-never-\(UUID().uuidString).mov")
+        do {
+            try await VideoExporter().export(
+                source: missing, destination: out, settings: GradeSettings(), techLUT: nil, lookLUT: nil,
+                options: VideoExportOptions(), progress: { _ in })
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: out.path))
+        }
+    }
+
+    func testBitRates() {
+        var o = VideoExportOptions()
+        o.quality = .high
+        let hevc = o.bitRate(width: 3840, height: 2160, frameRate: 30)
+        XCTAssertGreaterThan(hevc, 25_000_000)
+        XCTAssertLessThan(hevc, 60_000_000)
+        o.codec = .h264
+        XCTAssertGreaterThan(o.bitRate(width: 3840, height: 2160, frameRate: 30), hevc)
+        o.codec = .proRes422HQ
+        o.container = .mp4
+        XCTAssertEqual(o.effectiveContainer, .mov)
+    }
+}
