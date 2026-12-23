@@ -310,6 +310,15 @@ private struct EffectsPage: View {
                 GradeSlider(title: "Spacing", value: model.binding(\.echo.spacing), range: 0...100, defaultValue: EchoSettings.starting.spacing)
                 GradeSlider(title: "Copies", value: model.binding(\.echo.copies), range: 1...Double(EchoSettings.maxCopies), defaultValue: EchoSettings.starting.copies)
             }
+            EffectSection("Camera shake", \.shake, unavailable: isVideo ? nil : "Video only") {
+                EVSSegmentedControl(
+                    selection: model.binding(\.shake.style),
+                    options: ShakeStyle.allCases.map { (value: $0, title: $0.displayName) })
+                    .padding(.bottom, Theme.Space.x1)
+                AmountSlider(\.shake)
+                GradeSlider(title: "Speed", value: model.binding(\.shake.speed), range: 0...100, defaultValue: ShakeSettings.starting.speed)
+                Note("Zooms in just enough to hide the edges")
+            }
             EffectSection("Glow", \.glow) {
                 AmountSlider(\.glow)
                 GradeSlider(title: "Threshold", value: model.binding(\.glow.threshold), range: 0...100, defaultValue: 60)
@@ -319,12 +328,41 @@ private struct EffectsPage: View {
                 AmountSlider(\.haze)
                 GradeSlider(title: "Size", value: model.binding(\.haze.size), range: 0...100, defaultValue: HazeSettings.starting.size)
             }
+            EffectSection("Light leaks", \.leaks) {
+                AmountSlider(\.leaks)
+                GradeSlider(title: "Speed", value: model.binding(\.leaks.speed), range: 0...100, defaultValue: LeakSettings.starting.speed)
+                    .disabled(!isVideo)
+                GradeSlider(title: "Variation", value: model.binding(\.leaks.variation), range: 1...20, defaultValue: 1)
+            }
             EffectSection("Colour split", \.colorSplit) {
                 EVSSegmentedControl(
                     selection: model.binding(\.colorSplit.style),
                     options: ColorSplitStyle.allCases.map { (value: $0, title: $0.displayName) })
                     .padding(.bottom, Theme.Space.x1)
                 AmountSlider(\.colorSplit)
+            }
+            EffectSection("Glitch", \.glitch) {
+                EVSSegmentedControl(
+                    selection: model.binding(\.glitch.style),
+                    options: GlitchStyle.allCases.map { (value: $0, title: $0.displayName) })
+                    .padding(.bottom, Theme.Space.x1)
+                AmountSlider(\.glitch)
+                GradeSlider(title: "How often", value: model.binding(\.glitch.frequency), range: 0...100, defaultValue: GlitchSettings.starting.frequency)
+                    .disabled(!isVideo)
+                GradeSlider(title: "Variation", value: model.binding(\.glitch.variation), range: 1...20, defaultValue: 1)
+                // Paused between two bursts there would seem to be nothing there.
+                if isVideo {
+                    Note(model.grade.glitch.style == .digital ? "Comes in bursts: play the clip to see them" : "Always worn, and worse in bursts")
+                }
+            }
+            EffectSection("Old film", \.film) {
+                GradeSlider(title: "Dust", value: model.binding(\.film.dust), range: 0...100, defaultValue: FilmSettings.starting.dust)
+                // A single picture neither flickers nor wobbles.
+                GradeSlider(title: "Flicker", value: model.binding(\.film.flicker), range: 0...100, defaultValue: FilmSettings.starting.flicker)
+                    .disabled(!isVideo)
+                GradeSlider(title: "Wobble", value: model.binding(\.film.wobble), range: 0...100, defaultValue: FilmSettings.starting.wobble)
+                    .disabled(!isVideo)
+                GradeSlider(title: "Variation", value: model.binding(\.film.variation), range: 1...20, defaultValue: 1)
             }
             EffectSection("Blur vignette", \.blurVignette) {
                 AmountSlider(\.blurVignette)

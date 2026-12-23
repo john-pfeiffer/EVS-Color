@@ -35,13 +35,14 @@ final class StyleTests: XCTestCase {
         }
     }
 
-    private func render(_ r: Renderer, _ px: [Float], time: Double?, scale: Double = 1, _ configure: (inout GradeSettings) -> Void) throws -> [Float] {
+    private func render(_ r: Renderer, _ px: [Float], time: Double?, scale: Double = 1, holdStill: Bool = false, _ configure: (inout GradeSettings) -> Void) throws -> [Float] {
         let texture = try r.makeSourceTexture(width: w, height: h, rgba: px)
         var settings = GradeSettings()
         configure(&settings)
         var options = FrameOptions(settings: settings)
         options.ditherAmplitude = 0
         options.time = time
+        options.holdStill = holdStill
         let target = try r.makeOutputTexture(width: Int(Double(w) * scale), height: Int(Double(h) * scale))
         guard let cb = r.commandQueue.makeCommandBuffer() else { throw RendererError.resource("command buffer") }
         try r.encode(commandBuffer: cb, source: FrameSource(pixels: .rgb(texture), storedWidth: w, storedHeight: h),
@@ -107,6 +108,15 @@ final class StyleTests: XCTestCase {
                 }
             }
             XCTAssertLessThan(off, 0.006, "\(style) at \(time)")
+        }
+        // While a mask is worked on the camera rests.
+        for style in ShakeStyle.allCases {
+            let still = try render(r, px, time: 0.6, holdStill: true) {
+                $0.shake.amount = 90
+                $0.shake.style = style
+                $0.film.wobble = 100
+            }
+            XCTAssertEqual(worst(try render(r, px, time: 0.6) { _ in }, still), 0)
         }
         // A photo has no time to shake in.
         XCTAssertEqual(worst(try render(r, px, time: nil) { _ in }, try render(r, px, time: nil) { $0.shake.amount = 90 }), 0)

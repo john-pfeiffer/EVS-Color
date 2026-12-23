@@ -107,6 +107,11 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         didSet { dirty = true }
     }
 
+    /// Camera shake rests while a mask is worked on, so the picture stays under its handles.
+    var holdsStill = false {
+        didSet { dirty = dirty || holdsStill != oldValue }
+    }
+
     // Zoom state. `scale` is drawable pixels per image pixel; `center` is the image
     // position (0…1) shown in the middle of the view.
     private var isFit = true
@@ -370,6 +375,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         var options = FrameOptions(settings: settings)
         options.bypass = bypass
         options.overlayMask = bypass ? nil : overlayMask
+        options.holdStill = holdsStill
         if case .video = content {
             options.time = frameTime ?? 0
         }

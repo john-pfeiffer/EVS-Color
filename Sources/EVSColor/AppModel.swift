@@ -687,7 +687,9 @@ final class AppModel: ObservableObject {
     }
 
     private func pushOverlay() {
-        viewer.overlayMask = showMaskOverlay && inspectorTab == .masks && isInspectorInView ? selectedMaskID : nil
+        let editing = inspectorTab == .masks && isInspectorInView ? selectedMaskID : nil
+        viewer.overlayMask = showMaskOverlay ? editing : nil
+        viewer.holdsStill = editing != nil
     }
 
     // MARK: - LUTs

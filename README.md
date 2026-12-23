@@ -50,7 +50,8 @@ The window has the picture on the left and the controls on the right, in three t
    vibrance, colour wheels) shape the converted picture.
 5. **Look.** Add a creative `.cube` LUT and set how strongly it applies.
 6. **Effects.** On the Effects tab, each with its own switch: blur (zoom, spin or
-   directional), echo, glow, haze, colour split, blur vignette, vignette, noise and grain.
+   directional), echo, camera shake, glow, haze, light leaks, colour split, glitch, old
+   film, blur vignette, vignette, noise and grain.
    Switching one off keeps its settings, so you can compare. More on them
    [below](#the-effects).
 7. **Masks.** On the Masks tab, add a radial, linear-gradient or brightness-range
@@ -149,8 +150,22 @@ shows is what the export writes.
   lens. Glow only spreads the highlights.
 - **Colour split.** Parts the colours in a smooth spread: growing towards the edges, like
   a lens does, or sideways across the whole picture.
+- **Camera shake** (video only). *Handheld* drifts like a camera held in the hand, *Hits*
+  knocks it about with calm in between. The picture tilts a little, smears as it moves and
+  is zoomed in just enough that its edges never show. It rests while a mask is selected on
+  the Masks tab, so the picture stays under the mask's handles.
+- **Light leaks.** Light that gets in at the edges and drifts: deep red where it is weak,
+  then orange and yellow. It only ever adds to the picture.
+- **Glitch.** *Digital* takes the picture apart in blocks, in bursts with calm between
+  them. *Tape* smears the colour, softens the detail and lets lines slip and drop out.
+- **Old film.** Dust, hairs and scratches that change with every film frame, a lamp that
+  flickers and a frame that wobbles in the gate.
 - **Noise and grain.** Noise is a camera's: strongest in the shadows, partly coloured and
   new on every frame. Grain is film's.
+
+Shake, glitches, dirt and leaks follow from the time in the clip, so the same moment looks
+the same every time you play it. *Variation* gives another run of accidents. On a photo,
+what needs time to pass is unavailable.
 
 Several effects at once take longer to export, and at 100% zoom on 5.3K video the preview
 may not keep up with the clip.

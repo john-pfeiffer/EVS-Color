@@ -82,6 +82,9 @@ public struct FrameOptions {
     public var bypass = false
     /// Mask whose coverage is drawn over the picture.
     public var overlayMask: UUID?
+    /// Keeps the camera still, whatever shakes it: to work on a mask, whose handles belong
+    /// to the picture.
+    public var holdStill = false
     /// Seconds from the start of the clip to this frame, or nil for a photo. Everything
     /// that changes from frame to frame follows from it, so a frame looks the same in the
     /// viewer and in the exported file.
@@ -399,7 +402,7 @@ public final class Renderer {
     private func addMotion(to u: inout GradeUniforms, options: FrameOptions, aspect: Double) {
         let s = options.settings
         let time = options.time ?? 0
-        if options.time != nil, s.shake.isOn || s.film.isOn {
+        if options.time != nil, !options.holdStill, s.shake.isOn || s.film.isOn {
             let pose = EffectMotion.pose(s, at: time)
             let shown = EffectMotion.crop(for: EffectMotion.furthest(s), aspect: aspect)
             u[.poseA] = Vec4(Float(pose.x), Float(pose.y), Float(cos(pose.angle) * shown), Float(sin(pose.angle) * shown))
@@ -420,7 +423,7 @@ public final class Renderer {
             // Kept small enough for the shader's single precision.
             u[.glitchB] = Vec4(
                 Float(time.truncatingRemainder(dividingBy: 1000)), Float(options.frameNumber),
-                Float((s.glitch.variation * 0.618).truncatingRemainder(dividingBy: 1)), 0)
+                Float((s.glitch.variation.rounded() * 0.618).truncatingRemainder(dividingBy: 1)), 0)
         }
     }
 
@@ -434,7 +437,7 @@ public final class Renderer {
         }
         for (i, l) in EffectMotion.leaks(options.settings.leaks, at: time, aspect: aspect).enumerated() {
             rows.append(Vec4(Float(l.x), Float(l.y), Float(cos(l.angle)), Float(sin(l.angle))))
-            rows.append(Vec4(Float(1 / l.length), Float(1 / l.width), Float(l.strength), Float(i) * 2.4 + Float(options.settings.leaks.variation)))
+            rows.append(Vec4(Float(1 / l.length), Float(1 / l.width), Float(l.strength), Float(i) * 2.4 + Float(options.settings.leaks.variation.rounded())))
         }
         return rows
     }
@@ -747,7 +750,7 @@ public final class Renderer {
     /// is open. Nil when that is less than a pixel.
     private func shakeSmear(_ options: FrameOptions, aspect: Double, height: Double) -> Smear? {
         let shake = options.settings.shake
-        guard shake.isOn, let time = options.time else { return nil }
+        guard shake.isOn, !options.holdStill, let time = options.time else { return nil }
         let half = Renderer.shutter / 2
         let from = EffectMotion.shake(shake, at: time - half), to = EffectMotion.shake(shake, at: time + half)
         let shown = EffectMotion.crop(for: EffectMotion.furthest(options.settings), aspect: aspect)

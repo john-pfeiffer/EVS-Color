@@ -339,6 +339,33 @@ capture 5h-echo-one-frame-on
 press "$KEY_SPACE" 2
 capture 5i-echo-playing
 quit_app
+# The effects that move by themselves, in the middle of the clip. The glitch's seventh
+# variation has a burst there.
+seed movie '{"MOVIE": {"input": {"profile": 1}, "shake": {"amount": 70, "style": "hits"}, "leaks": {"amount": 60}}}'
+launch -inspectorTab effects
+pointer click $(( (180 + LEFT_W - 84) / 2 )) $(( CUR_H - 122 ))
+sleep 2
+capture 5j-shake-and-leaks
+quit_app
+seed movie '{"MOVIE": {"input": {"profile": 1}, "glitch": {"amount": 60, "frequency": 100, "variation": 7}}}'
+launch -inspectorTab effects
+pointer click $(( (180 + LEFT_W - 84) / 2 )) $(( CUR_H - 122 ))
+sleep 2
+capture 5k-glitch
+quit_app
+seed photo '{"PHOTO": {"glitch": {"amount": 60, "style": "tape"}, "film": {"dust": 80, "flicker": 40, "wobble": 40}}}'
+launch -inspectorTab effects
+capture 5l-tape-and-old-film-on-a-photo
+quit_app
+# With a mask selected the camera rests, so the picture is as it would be without a shake.
+seed movie '{"MOVIE": {"input": {"profile": 1}, "shake": {"amount": 100},
+  "masks": [{"id": "'"$MASK_ID"'", "name": "Radial 1", "shape": "radial", "centerX": 0.6, "centerY": 0.3, "radiusX": 0.2, "radiusY": 0.25, "exposure": -1}]},
+  "selectedMask": "'"$MASK_ID"'"}'
+launch -inspectorTab masks
+pointer click $(( (180 + LEFT_W - 84) / 2 )) $(( CUR_H - 122 ))
+sleep 2
+capture 5m-mask-while-shaking
+quit_app
 echo "::notice title=Effects::blur centre 0.5, 0.5 -> $EFFECT_CENTER (expected about 0.7, 0.3); its switch: $EFFECT_OFF (expected False, 45), then $EFFECT_ON (expected True, 45); $(grep -c 'echo: [1-9][0-9]* earlier frames read' "$OUT/window.log") times earlier frames were read for the echo (expected 2)"
 
 seed photo "$PHOTO_GRADE"
@@ -570,6 +597,13 @@ launch -inspectorTab grade
 speed_drag
 quit_app
 
+# And with all of them.
+seed movie '{"MOVIE": {"input": {"profile": 1}, "echo": {"amount": 60}, "shake": {"amount": 60}, "leaks": {"amount": 50},
+  "glitch": {"amount": 50, "style": "tape"}, "film": {"dust": 60, "flicker": 40, "wobble": 40}, '"$HEAVY"'}}'
+launch -inspectorTab grade
+speed_drag
+quit_app
+
 # ---- On the press: a menu opens and a thumbnail is chosen as the mouse button goes down,
 # before it comes back up. A thumbnail's remove button must not also choose that file.
 session_now() {
@@ -733,7 +767,7 @@ sleep 2
 kill "$LOG_STREAM" 2>/dev/null
 # GitHub shows only ten notices from one step, so the app's own figures share two.
 # The timed drags are the only ones with this many steps, and come in this order.
-SPEED_LABELS=("photo" "video" "photo with the grain switched off" "lens zoom on a photo" "photo with five effects" "video with six effects")
+SPEED_LABELS=("photo" "video" "photo with the grain switched off" "lens zoom on a photo" "photo with five effects" "video with six effects" "video with ten effects")
 SPEED_INDEX=0
 SPEED=""
 while read -r line; do
