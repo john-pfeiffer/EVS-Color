@@ -89,6 +89,11 @@ public struct FrameOptions {
     /// that changes from frame to frame follows from it, so a frame looks the same in the
     /// viewer and in the exported file.
     public var time: Double?
+    /// Seconds on the clock when this frame is shown, where a change of speed makes that
+    /// another time than `time`. What moves by itself (a shaking camera, dirt, a glitch,
+    /// grain) goes by the clock, so slow motion does not slow it down as well. Nil when
+    /// the clip plays as it was shot.
+    public var played: Double?
     /// Amplitude of the output dither: about one code value of the target.
     public var ditherAmplitude: Float = 1.0 / 1023.0
     /// Grey level around the picture.
@@ -101,7 +106,7 @@ public struct FrameOptions {
 
     /// The time to work out movement from: also for a photo, or a frame whose time is unknown.
     var moment: Double {
-        guard let time, time.isFinite else { return 0 }
+        guard let time = played ?? time, time.isFinite else { return 0 }
         return max(time, 0)
     }
 
@@ -428,17 +433,20 @@ public final class Renderer {
             // Kept small enough for the shader's single precision.
             u[.glitchB] = Vec4(
                 Float(time.truncatingRemainder(dividingBy: 1000)), Float(options.frameNumber),
-                Float((s.glitch.variation.rounded() * 0.618).truncatingRemainder(dividingBy: 1)), 0)
+                Float((s.glitch.variation.rounded() * 0.618).truncatingRemainder(dividingBy: 1)),
+                Float(EffectMotion.scale(s.glitch.size)))
         }
     }
 
-    /// The dirt on the film and the leaks, two rows of numbers each, dirt first.
+    /// The dirt on the film, three rows of numbers for each mark, and then the leaks, two
+    /// rows each.
     static func marks(_ options: FrameOptions, aspect: Double) -> [Vec4] {
         let time = options.moment
         var rows: [Vec4] = []
         for m in EffectMotion.filmMarks(options.settings.film, at: time, aspect: aspect) {
             rows.append(Vec4(Float(m.x), Float(m.y), Float(m.size), Float(m.angle)))
             rows.append(Vec4(Float(m.kind.rawValue), Float(m.bend), Float(m.strength), Float(m.seed)))
+            rows.append(Vec4(Float(m.width), Float(m.tone), 0, 0))
         }
         for (i, l) in EffectMotion.leaks(options.settings.leaks, at: time, aspect: aspect).enumerated() {
             rows.append(Vec4(Float(l.x), Float(l.y), Float(cos(l.angle)), Float(sin(l.angle))))

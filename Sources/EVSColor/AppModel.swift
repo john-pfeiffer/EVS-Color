@@ -47,6 +47,11 @@ struct ToastMessage: Identifiable {
     var action: (() -> Void)?
 }
 
+/// The two ends of the stretch of a clip that changes speed.
+enum SpeedMarker {
+    case start, end
+}
+
 /// Collects file URLs delivered on background queues during a drop.
 private final class DroppedURLs: @unchecked Sendable {
     private let lock = NSLock()
@@ -85,6 +90,8 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var items: [MediaItem] = []
     @Published private(set) var selectedID: UUID?
+    /// Files picked in the media strip along with the one that is shown, to paste onto.
+    @Published private(set) var alsoSelected: Set<UUID> = []
     @Published private(set) var isLoading = false
 
     /// The grade of the selected file. Every change is pushed straight to the viewer.
@@ -127,6 +134,9 @@ final class AppModel: ObservableObject {
             pushOverlay()
         }
     }
+
+    /// The colour whose sliders the colour mixer is showing.
+    @Published var mixerBand = MixerBand.red
 
     /// Before/after: shows the file untouched.
     @Published var showOriginal = false {
@@ -216,6 +226,11 @@ final class AppModel: ObservableObject {
 
     var selectedItem: MediaItem? {
         items.first { $0.id == selectedID }
+    }
+
+    /// Every file that is selected: the one shown, and any picked along with it.
+    var selection: [MediaItem] {
+        items.filter { $0.id == selectedID || alsoSelected.contains($0.id) }
     }
 
     var selectedMask: MaskLayer? {
@@ -357,6 +372,21 @@ final class AppModel: ObservableObject {
             player.step(1)
             return true
         default:
+            break
+        }
+        // In and out, as in every editor: the ends of the stretch that changes speed.
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "i":
+            if !event.isARepeat {
+                setSpeedMarker(.start)
+            }
+            return true
+        case "o":
+            if !event.isARepeat {
+                setSpeedMarker(.end)
+            }
+            return true
+        default:
             return false
         }
     }
@@ -453,6 +483,9 @@ final class AppModel: ObservableObject {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         let wasSelected = id == selectedID
         items.remove(at: index)
+        if alsoSelected.contains(id) {
+            alsoSelected.remove(id)
+        }
         if wasSelected {
             let next = items.isEmpty ? nil : items[min(index, items.count - 1)].id
             select(next)
@@ -460,9 +493,45 @@ final class AppModel: ObservableObject {
         saveSession()
     }
 
+    /// A click on a file in the media strip. With ⌘ the file joins the selection or
+    /// leaves it, with ⇧ everything from the shown file up to it is selected, and a plain
+    /// click shows the file by itself.
+    func click(_ id: UUID, modifiers: NSEvent.ModifierFlags = []) {
+        guard let shown = selectedID else {
+            select(id)
+            return
+        }
+        if modifiers.contains(.control), id == shown || alsoSelected.contains(id) {
+            // A Control-click for the menu of the selection leaves the selection as it is.
+        } else if modifiers.contains(.command) {
+            // The file on show is always part of the selection.
+            if id != shown {
+                alsoSelected.formSymmetricDifference([id])
+            }
+        } else if modifiers.contains(.shift), let from = items.firstIndex(where: { $0.id == shown }),
+                  let to = items.firstIndex(where: { $0.id == id }) {
+            alsoSelected = Set(items[min(from, to)...max(from, to)].map(\.id)).subtracting([shown])
+        } else if id == shown {
+            if !alsoSelected.isEmpty {
+                alsoSelected = []
+            }
+        } else {
+            select(id)
+        }
+    }
+
+    func selectAll() {
+        guard let shown = selectedID else { return }
+        alsoSelected = Set(items.map(\.id)).subtracting([shown])
+    }
+
+    /// Shows a file, by itself.
     func select(_ id: UUID?) {
         guard id != selectedID else { return }
         endInteraction()
+        if !alsoSelected.isEmpty {
+            alsoSelected = []
+        }
         selectedID = id
         undoStack = []
         redoStack = []
@@ -507,6 +576,7 @@ final class AppModel: ObservableObject {
                     try await player.load(url: item.url)
                     guard generation == loadGeneration else { return }
                     viewer.showVideo()
+                    syncSpeed()
                 } catch {
                     guard generation == loadGeneration else { return }
                     player.unload()
@@ -537,6 +607,9 @@ final class AppModel: ObservableObject {
         InteractionMeter.shared.noteChange()
         viewer.settings = grade
         syncLUTs()
+        if grade.speed != old.speed {
+            syncSpeed()
+        }
         if let id = selectedMaskID, !grade.masks.contains(where: { $0.id == id }) {
             selectedMaskID = nil
         }
@@ -546,6 +619,79 @@ final class AppModel: ObservableObject {
             cameraDefaults[camera] = grade.input
         }
         scheduleSave()
+    }
+
+    // MARK: - Speed
+
+    /// The shortest stretch of a clip that can change speed, in seconds.
+    static let shortestStretch = 0.1
+
+    /// The clip's change of speed worked out for its length, or nil when it plays as shot.
+    var speedRamp: SpeedRamp? {
+        player.speedRamp
+    }
+
+    /// Tells the player and the viewer how the clip's speed changes.
+    private func syncSpeed() {
+        let ramp = selectedItem?.kind == .video && player.isLoaded ? SpeedRamp(grade.speed, duration: player.duration) : nil
+        if player.speedRamp != ramp {
+            player.speedRamp = ramp
+        }
+        if viewer.speedRamp != ramp {
+            viewer.speedRamp = ramp
+        }
+    }
+
+    /// Switches the change of speed on or off. Switched on without a stretch to work on,
+    /// it gets one: a quarter of the clip, from where the clip is now.
+    func setSpeedOn(_ on: Bool) {
+        let length = player.duration, now = player.currentTime
+        change { g in
+            g.speed.enabled = on
+            guard on, length > 0 else { return }
+            if g.speed.stops == 0 {
+                g.speed.stops = SpeedSettings().stops
+            }
+            if g.speed.end - g.speed.start < min(AppModel.shortestStretch, length) || g.speed.start >= length {
+                let usual = min(max(length / 4, 1), length)
+                g.speed.start = min(max(now, 0), length - usual)
+                g.speed.end = g.speed.start + usual
+            }
+        }
+    }
+
+    /// Moves one end of the stretch that changes speed: to where the clip is now, unless a
+    /// time is given. A marker that is being dragged stops short of the other one; set
+    /// any other way it takes the other along, and switches the change of speed on.
+    func setSpeedMarker(_ marker: SpeedMarker, to time: Double? = nil, dragging: Bool = false) {
+        guard selectedItem?.kind == .video, player.isLoaded, player.duration > 0 else { return }
+        let length = player.duration, gap = min(AppModel.shortestStretch, length)
+        let t = min(max(time ?? player.currentTime, 0), length)
+        change { g in
+            var s = g.speed
+            let was = s.end - s.start
+            // As long as it was, or a quarter of the clip if there was none yet.
+            let usual = was >= gap ? was : min(max(length / 4, 1), length)
+            switch marker {
+            case .start:
+                s.start = max(min(t, (dragging ? s.end : length) - gap), 0)
+                if s.end < s.start + gap {
+                    s.end = min(length, s.start + usual)
+                }
+            case .end:
+                s.end = min(max(t, (dragging ? s.start : 0) + gap), length)
+                if s.start > s.end - gap {
+                    s.start = max(0, s.end - usual)
+                }
+            }
+            if !dragging {
+                s.enabled = true
+                if s.stops == 0 {
+                    s.stops = SpeedSettings().stops
+                }
+            }
+            g.speed = s
+        }
     }
 
     /// Makes an undoable change. While a slider is being dragged the whole drag is one
@@ -617,16 +763,72 @@ final class AppModel: ObservableObject {
             set: { value in self.change { $0[keyPath: keyPath] = value } })
     }
 
-    func copyGrade() {
-        guard selectedItem != nil else { return }
-        clipboard = grade
+    /// The grade a file has now, whether or not it is the one on show.
+    private func currentGrade(of item: MediaItem) -> GradeSettings {
+        item.id == selectedID ? grade : grades[item.url.path] ?? defaultGrade(for: item)
+    }
+
+    /// Copies a file's whole grade: the shown file's, unless another is named.
+    func copyGrade(of id: UUID? = nil) {
+        guard let item = items.first(where: { $0.id == id ?? selectedID }) else { return }
+        clipboard = currentGrade(of: item)
         hasClipboard = true
     }
 
-    /// Pastes everything except the input and lens sections, which belong to the footage.
-    func pasteGrade() {
+    /// The files a paste goes to: the selection, or the one file whose own menu asked
+    /// for it when that file is not part of the selection.
+    func pasteTargets(for id: UUID? = nil) -> [MediaItem] {
+        guard let id, id != selectedID, !alsoSelected.contains(id) else { return selection }
+        return items.filter { $0.id == id }
+    }
+
+    /// Pastes the copied grade, or some parts of it, onto every selected file. The input,
+    /// lens and speed sections are never pasted: they belong to the footage.
+    func paste(_ parts: GradeParts = .all, onto id: UUID? = nil) {
         guard let clipboard else { return }
-        change { $0 = clipboard.keepingInput(of: $0) }
+        let what = parts == .all ? "everything" : "the " + parts.name.lowercased()
+        put(clipboard, parts, onto: pasteTargets(for: id), saying: "Pasted \(what) onto")
+    }
+
+    /// Gives files parts of a grade. The file on show takes it as a change like any
+    /// other, which Undo takes back; for the rest a notice offers to undo it.
+    private func put(_ source: GradeSettings, _ parts: GradeParts, onto targets: [MediaItem], saying verb: String) {
+        endInteraction()
+        struct Change {
+            var item: MediaItem
+            var old: GradeSettings
+            var new: GradeSettings
+            /// The file had no grade of its own yet.
+            var wasNew: Bool
+        }
+        var changes: [Change] = []
+        for item in targets {
+            let old = currentGrade(of: item)
+            let new = old.taking(parts, from: source)
+            guard new != old else { continue }
+            changes.append(Change(item: item, old: old, new: new, wasNew: grades[item.url.path] == nil))
+            if item.id == selectedID {
+                change { $0 = new }
+            } else {
+                grades[item.url.path] = new
+            }
+        }
+        guard changes.contains(where: { $0.item.id != selectedID }) else { return }
+        scheduleSave()
+        let name = changes.count == 1 ? changes[0].item.name : "\(changes.count) files"
+        showToast(ToastMessage(text: "\(verb) \(name)", actionTitle: "Undo", action: { [weak self] in
+            guard let self else { return }
+            for c in changes {
+                // Not a file that has been worked on since.
+                guard self.items.contains(where: { $0.id == c.item.id }), self.currentGrade(of: c.item) == c.new else { continue }
+                if c.item.id == self.selectedID {
+                    self.change { $0 = c.old }
+                } else {
+                    self.grades[c.item.url.path] = c.wasNew ? nil : c.old
+                }
+            }
+            self.scheduleSave()
+        }))
     }
 
     func resetGrade() {
@@ -778,10 +980,12 @@ final class AppModel: ObservableObject {
     func savePreset(named name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, selectedItem != nil else { return }
-        // Presets carry the look, not the camera settings.
+        // Presets carry the look, not the camera settings or anything else that belongs
+        // to this one file.
         var stored = grade
         stored.input = InputSettings()
         stored.lens = LensSettings()
+        stored.speed = SpeedSettings()
         if let index = presets.firstIndex(where: { $0.name == trimmed }) {
             presets[index].grade = stored
         } else {
@@ -791,8 +995,9 @@ final class AppModel: ObservableObject {
         library.save(presets, to: "presets.json")
     }
 
+    /// Onto every selected file.
     func applyPreset(_ preset: Preset) {
-        change { $0 = preset.grade.keepingInput(of: $0) }
+        put(preset.grade, .all, onto: selection, saying: "Applied \u{201C}\(preset.name)\u{201D} to")
     }
 
     func deletePreset(_ preset: Preset) {

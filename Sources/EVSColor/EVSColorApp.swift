@@ -79,16 +79,38 @@ struct EVSColorApp: App {
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model.selectedItem == nil)
-                Button("Paste Grade") {
-                    model.pasteGrade()
+                // With several files selected in the strip, a paste goes onto all of them.
+                let onto = model.alsoSelected.isEmpty ? "" : " onto \(model.selection.count) Files"
+                Group {
+                    Button("Paste All" + onto) {
+                        model.paste(.all)
+                    }
+                    .keyboardShortcut("v", modifiers: [.command, .shift])
+                    .disabled(model.selectedItem == nil || !model.hasClipboard)
+                    Button("Paste Grade Only" + onto) {
+                        model.paste(.grade)
+                    }
+                    .disabled(model.selectedItem == nil || !model.hasClipboard)
+                    Button("Paste Effects Only" + onto) {
+                        model.paste(.effects)
+                    }
+                    .disabled(model.selectedItem == nil || !model.hasClipboard)
+                    Button("Paste Masks Only" + onto) {
+                        model.paste(.masks)
+                    }
+                    .disabled(model.selectedItem == nil || !model.hasClipboard)
                 }
-                .keyboardShortcut("v", modifiers: [.command, .shift])
-                .disabled(model.selectedItem == nil || !model.hasClipboard)
                 Button("Reset Grade") {
                     model.resetGrade()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(model.selectedItem == nil)
+                Divider()
+                Button("Select All Files") {
+                    model.selectAll()
+                }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(model.items.count < 2)
                 Divider()
                 Button("Save as Preset…") {
                     model.showPresetPrompt = true
@@ -122,6 +144,15 @@ struct EVSColorApp: App {
                 Button("Go to Start") {
                     model.player.seek(to: 0)
                 }
+                Divider()
+                Button("Start Speed Ramp Here  (I)") {
+                    model.setSpeedMarker(.start)
+                }
+                .disabled(!model.player.isLoaded)
+                Button("End Speed Ramp Here  (O)") {
+                    model.setSpeedMarker(.end)
+                }
+                .disabled(!model.player.isLoaded)
             }
             CommandGroup(after: .toolbar) {
                 Button("Zoom to Fit") {

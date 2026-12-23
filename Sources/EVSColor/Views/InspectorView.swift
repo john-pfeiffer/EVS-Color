@@ -52,6 +52,7 @@ private struct GradePage: View {
             LensSection()
             LightSection()
             ColorSection()
+            MixerSection()
             WheelsSection()
             LookSection()
         }
@@ -246,6 +247,83 @@ private struct ColorSection: View {
     }
 }
 
+/// One colour of the picture at a time: its hue, how strong it is and how bright.
+private struct MixerSection: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
+
+    var body: some View {
+        let mixer = model.grade.mixer
+        let band = model.mixerBand
+        InspectorSection("Colour mixer", isModified: !mixer.isNeutral, onReset: {
+            model.change { $0.mixer = MixerSettings() }
+        }) {
+            HStack(spacing: 0) {
+                ForEach(MixerBand.allCases) { each in
+                    MixerSwatch(band: each, isSelected: each == band, isChanged: !mixer[each].isNeutral) {
+                        model.mixerBand = each
+                    }
+                }
+            }
+            // The swatches' own room would set the first and last in from the column.
+            .padding(.horizontal, -Theme.Space.x2)
+            GradeSlider(title: "Hue", value: model.binding(\.mixer[band].hue))
+            GradeSlider(title: "Saturation", value: model.binding(\.mixer[band].saturation))
+            GradeSlider(title: "Brightness", value: model.binding(\.mixer[band].brightness))
+        }
+    }
+}
+
+/// One of the mixer's colours. The one being changed has a ring, and a dot marks each
+/// that has been changed, so the row shows at a glance what the mixer is doing.
+private struct MixerSwatch: View {
+    let band: MixerBand
+    let isSelected: Bool
+    let isChanged: Bool
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    private static let size: CGFloat = 14
+    /// The gap between the colour and its ring.
+    private static let gap: CGFloat = 3
+
+    /// The ring around the colour: lit on the one being changed, faint under the pointer.
+    private var outline: Color {
+        guard isEnabled else { return .clear }
+        return isSelected ? Theme.Palette.active : hovering ? Theme.Palette.textDisabled : .clear
+    }
+
+    var body: some View {
+        let ring = Self.size + Self.gap * 2
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Circle()
+                    // Less saturated than the colour itself, like the colour wheels, but at
+                    // full strength: dimmed, orange turns brown and yellow turns olive.
+                    .fill(Color(hue: band.hue / 360, saturation: 0.72, brightness: 0.95))
+                    .opacity(isEnabled ? 1 : 0.2)
+                    .frame(width: Self.size, height: Self.size)
+                    .frame(width: ring, height: ring)
+                    .overlay(Circle().strokeBorder(outline, lineWidth: 1.5))
+                Circle()
+                    .fill(isChanged ? (isEnabled ? Theme.Palette.textTertiary : Theme.Palette.textDisabled) : Color.clear)
+                    .frame(width: 3, height: 3)
+            }
+            // From the top, so that the focus ring lands on the colour's own ring.
+            .frame(maxWidth: .infinity)
+            .frame(height: Theme.Size.control, alignment: .top)
+            .contentShape(Rectangle())
+        }
+        .evsButtonStyle(EVSBareButtonStyle(ring: Circle(), ringSize: CGSize(width: ring, height: ring), ringAlignment: .top))
+        .onHover { hovering = $0 }
+        .evsTooltip(band.displayName)
+        .accessibilityLabel(band.displayName)
+        .accessibilityValue(isChanged ? "Changed" : "Unchanged")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 private struct WheelsSection: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var gradeChanges: GradeChanges
@@ -319,6 +397,7 @@ private struct EffectsPage: View {
                 GradeSlider(title: "Speed", value: model.binding(\.shake.speed), range: 0...100, defaultValue: ShakeSettings.starting.speed)
                 Note("Zooms in just enough to hide the edges")
             }
+            SpeedSection(unavailable: isVideo ? nil : "Video only")
             EffectSection("Glow", \.glow) {
                 AmountSlider(\.glow)
                 GradeSlider(title: "Threshold", value: model.binding(\.glow.threshold), range: 0...100, defaultValue: 60)
@@ -330,6 +409,7 @@ private struct EffectsPage: View {
             }
             EffectSection("Light leaks", \.leaks) {
                 AmountSlider(\.leaks)
+                GradeSlider(title: "Size", value: model.binding(\.leaks.size), range: 0...100, defaultValue: LeakSettings.starting.size)
                 GradeSlider(title: "Speed", value: model.binding(\.leaks.speed), range: 0...100, defaultValue: LeakSettings.starting.speed)
                     .disabled(!isVideo)
                 GradeSlider(title: "Variation", value: model.binding(\.leaks.variation), range: 1...20, defaultValue: 1)
@@ -347,6 +427,8 @@ private struct EffectsPage: View {
                     options: GlitchStyle.allCases.map { (value: $0, title: $0.displayName) })
                     .padding(.bottom, Theme.Space.x1)
                 AmountSlider(\.glitch)
+                // Finer or coarser damage, with as much of the picture damaged as before.
+                GradeSlider(title: "Size", value: model.binding(\.glitch.size), range: 0...100, defaultValue: GlitchSettings.starting.size)
                 GradeSlider(title: "How often", value: model.binding(\.glitch.frequency), range: 0...100, defaultValue: GlitchSettings.starting.frequency)
                     .disabled(!isVideo)
                 GradeSlider(title: "Variation", value: model.binding(\.glitch.variation), range: 1...20, defaultValue: 1)
@@ -357,6 +439,7 @@ private struct EffectsPage: View {
             }
             EffectSection("Old film", \.film) {
                 GradeSlider(title: "Dust", value: model.binding(\.film.dust), range: 0...100, defaultValue: FilmSettings.starting.dust)
+                GradeSlider(title: "Size", value: model.binding(\.film.size), range: 0...100, defaultValue: FilmSettings.starting.size)
                 // A single picture neither flickers nor wobbles.
                 GradeSlider(title: "Flicker", value: model.binding(\.film.flicker), range: 0...100, defaultValue: FilmSettings.starting.flicker)
                     .disabled(!isVideo)
@@ -456,6 +539,161 @@ private struct EffectSection<Effect: EffectSettings, Content: View>: View {
         .onChange(of: value.isOn, initial: true) { _, on in
             staysOpen = on || (staysOpen && model.isInteracting)
         }
+    }
+}
+
+/// Slow or fast motion over a stretch of the clip. Laid out like an effect, but its
+/// markers are moments of this one clip, so it is not copied with the effects.
+private struct SpeedSection: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
+    /// Why it cannot be used on this file.
+    let unavailable: String?
+
+    var body: some View {
+        let speed = model.grade.speed
+        let isOpen = unavailable == nil && speed.enabled
+        // Reset leaves the switch and the markers alone.
+        let fresh = speed.cleared
+        VStack(alignment: .leading, spacing: Theme.Space.x1) {
+            Toggle(isOn: Binding(
+                get: { isOpen },
+                set: { model.setSpeedOn($0) }
+            )) {
+                Text("Speed ramp")
+                    .font(Theme.Typography.labelStrong)
+                    .foregroundStyle(unavailable == nil ? Theme.Palette.textPrimary : Theme.Palette.textDisabled)
+            }
+            .toggleStyle(EVSSwitchStyle())
+            .disabled(unavailable != nil)
+            .frame(height: Theme.Size.control)
+            .overlay(alignment: .trailing) {
+                Group {
+                    if let unavailable {
+                        Text(unavailable)
+                            .font(Theme.Typography.small)
+                            .foregroundStyle(Theme.Palette.textQuiet)
+                            .padding(.trailing, Theme.Space.x2)
+                    } else if isOpen {
+                        Button("Reset") {
+                            model.change { $0.speed = fresh }
+                        }
+                        .evsButtonStyle(EVSButtonStyle(kind: .quiet, size: .small))
+                        .disabled(speed == fresh)
+                        .accessibilityLabel("Reset Speed ramp")
+                    }
+                }
+                // Clear of the switch.
+                .padding(.trailing, 28)
+            }
+            if isOpen {
+                EVSSegmentedControl(
+                    selection: model.binding(\.speed.shape),
+                    options: SpeedShape.allCases.map { (value: $0, title: $0.displayName) })
+                    .padding(.bottom, Theme.Space.x1)
+                // In stops, so that half speed is as far from the middle as double.
+                GradeSlider(
+                    title: "Speed", value: model.binding(\.speed.stops), range: SpeedSettings.stopsRange,
+                    defaultValue: SpeedSettings().stops,
+                    format: { String(format: "%.2f×", pow(2, $0)) })
+                SpeedMarkerRow(title: "Start", marker: .start, time: speed.start, key: "I")
+                SpeedMarkerRow(title: "End", marker: .end, time: speed.end, key: "O")
+                if speed.shape == .custom {
+                    GradeSlider(title: "Ramp in", value: model.binding(\.speed.rampIn), range: 0...100, defaultValue: SpeedSettings().rampIn)
+                    GradeSlider(title: "Ramp out", value: model.binding(\.speed.rampOut), range: 0...100, defaultValue: SpeedSettings().rampOut)
+                    GradeSlider(title: "Easing", value: model.binding(\.speed.easing), range: 0...100, defaultValue: SpeedSettings().easing)
+                }
+                SpeedCurve(speed: speed)
+                    .frame(height: 52)
+                    .padding(.top, Theme.Space.x1)
+                    .accessibilityHidden(true)
+                if let ramp = model.speedRamp {
+                    Note("Plays for \(model.player.timecode(ramp.playedDuration)), from \(model.player.timecode(ramp.duration))")
+                } else if speed.stops == 0 {
+                    Note("At this speed nothing changes")
+                }
+                Note("Drag the markers over the timeline, or press I and O")
+            }
+        }
+        .padding(.horizontal, Theme.Space.x4)
+        .padding(.top, Theme.Space.x1)
+        .padding(.bottom, isOpen ? Theme.Space.x3 : Theme.Space.x1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hairline(.bottom)
+    }
+}
+
+/// One end of the stretch: when it is, and a button that moves it to where the clip is now.
+private struct SpeedMarkerRow: View {
+    @EnvironmentObject private var model: AppModel
+    let title: String
+    let marker: SpeedMarker
+    let time: Double
+    let key: String
+
+    var body: some View {
+        LabeledRow(title) {
+            HStack(spacing: Theme.Space.x2) {
+                Text(model.player.timecode(time))
+                    .font(Theme.Typography.value)
+                    .foregroundStyle(Theme.Palette.textPrimary)
+                Spacer(minLength: 0)
+                Button("Set here") {
+                    model.setSpeedMarker(marker)
+                }
+                .evsButtonStyle(EVSButtonStyle(kind: .secondary, size: .small))
+                .evsTooltip("Move it to where the clip is now  \(key)")
+                .accessibilityLabel("Set the \(title.lowercased()) of the speed ramp here")
+            }
+        }
+    }
+}
+
+/// The speed over the stretch, with a little of the clip on either side: a line that
+/// dips where the clip slows down and rises where it speeds up.
+private struct SpeedCurve: View {
+    let speed: SpeedSettings
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)
+        Canvas { context, size in
+            // The stretch takes the middle; a seventh of the width on either side is the
+            // clip before and after it.
+            let lead = size.width / 7, span = size.width - lead * 2
+            let mid = size.height / 2, reach = size.height / 2 - 6
+            // A small change of speed is drawn larger than it is, so that its shape can
+            // be read: twice as fast is more than half the way up to eight times.
+            let most = abs(log2(speed.factor)), top = SpeedSettings.stopsRange.upperBound
+            let scale: Double = most > 0 ? (min(most / top, 1)).squareRoot() / most : 0
+            var normal = Path()
+            normal.move(to: CGPoint(x: 0, y: mid))
+            normal.addLine(to: CGPoint(x: size.width, y: mid))
+            context.stroke(normal, with: .color(Theme.Palette.surfaceRaised), lineWidth: 1)
+            for x in [lead, lead + span] {
+                var edge = Path()
+                edge.move(to: CGPoint(x: x, y: 4))
+                edge.addLine(to: CGPoint(x: x, y: size.height - 4))
+                context.stroke(edge, with: .color(Theme.Palette.surfaceRaised), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+            }
+            var line = Path()
+            line.move(to: CGPoint(x: 0, y: mid))
+            line.addLine(to: CGPoint(x: lead, y: mid))
+            let steps = 96
+            for i in 0...steps {
+                let t = Double(i) / Double(steps)
+                let stops: Double = log2(speed.factor) * speed.weight(t)
+                let up = reach * CGFloat(stops * scale)
+                line.addLine(to: CGPoint(x: lead + span * CGFloat(t), y: mid - up))
+            }
+            line.addLine(to: CGPoint(x: lead + span, y: mid))
+            line.addLine(to: CGPoint(x: size.width, y: mid))
+            // Filled towards the normal speed, which shows at a glance whether it is
+            // slower or faster.
+            context.fill(line, with: .color(Theme.Palette.textSecondary.opacity(0.14)))
+            context.stroke(line, with: .color(Theme.Palette.textSecondary), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        }
+        .background(shape.fill(Theme.Palette.raised))
+        .clipShape(shape)
     }
 }
 

@@ -11,7 +11,7 @@ public enum UniformSlot: Int, CaseIterable {
     case inputA
     /// Built-in tone curve — x: contrast exponent, y: S, z: m, w: hue-preserving mix.
     case toneA
-    /// x: technical LUT size, y: look LUT size, z: look intensity.
+    /// x: technical LUT size, y: look LUT size, z: look intensity, w: the colour mixer is on.
     case lutA
     case techDomMin, techDomScale, lookDomMin, lookDomScale
     /// x: contrast exponent, y: blacks, z: whites, w: shadows.
@@ -72,7 +72,8 @@ public enum UniformSlot: Int, CaseIterable {
     case filmA
     /// Glitch — x: strength now, y: pattern, z: style, w: amount.
     case glitchA
-    /// x: seconds, y: number of the frame, z: where the crease starts.
+    /// x: seconds, y: number of the frame, z: where the crease starts, w: how many times
+    /// larger than usual the blocks and lines are.
     case glitchB
     /// R′G′B′ → Y′, Cb, Cr sample rows (xyz · rgb + w), used when rendering for export.
     case toY, toCb, toCr
@@ -146,7 +147,9 @@ public struct FilmicCurve {
 
 public struct GradeUniforms: Equatable {
     public static let maskSlots = 5
-    public static let slotCount = UniformSlot.allCases.count + GradeSettings.maxMasks * maskSlots
+    /// The named slots, then the masks, then the colour mixer's table.
+    private static let mixerStart = UniformSlot.allCases.count + GradeSettings.maxMasks * maskSlots
+    public static let slotCount = mixerStart + ColorMixer.tableSize
     public static let byteCount = slotCount * 16
 
     public var values: [Vec4]
@@ -168,6 +171,16 @@ public struct GradeUniforms: Equatable {
         values[UniformSlot.allCases.count + index * GradeUniforms.maskSlots + part] = v
     }
 
+    /// The colour mixer's table: one point for every 30° of hue.
+    public var mixer: [Vec4] {
+        get { Array(values[GradeUniforms.mixerStart..<(GradeUniforms.mixerStart + ColorMixer.tableSize)]) }
+        set {
+            for (i, v) in newValue.prefix(ColorMixer.tableSize).enumerated() {
+                values[GradeUniforms.mixerStart + i] = v
+            }
+        }
+    }
+
     /// Metal declaration of the uniform block, generated from `UniformSlot`.
     public static var metalStructSource: String {
         var s = "struct MaskU {\n    float4 m0;\n    float4 m1;\n    float4 m2;\n    float4 m3;\n    float4 m4;\n};\n\n"
@@ -175,7 +188,8 @@ public struct GradeUniforms: Equatable {
         for slot in UniformSlot.allCases {
             s += "    float4 \(slot);\n"
         }
-        s += "    MaskU masks[\(GradeSettings.maxMasks)];\n};\n"
+        s += "    MaskU masks[\(GradeSettings.maxMasks)];\n"
+        s += "    float4 mixer[\(ColorMixer.tableSize)];\n};\n"
         return s
     }
 
@@ -261,7 +275,10 @@ public struct GradeUniforms: Equatable {
         // --- LUTs -----------------------------------------------------------------
         let look = s.look.lut != nil ? context.lookLUT : nil
         let lookIntensity = look != nil ? Float(s.look.intensity / 100) : 0
-        u[.lutA] = Vec4(wantsLUT ? Float(context.techLUT!.size) : 0, Float(look?.size ?? 0), lookIntensity, 0)
+        u[.lutA] = Vec4(wantsLUT ? Float(context.techLUT!.size) : 0, Float(look?.size ?? 0), lookIntensity, s.mixer.isNeutral ? 0 : 1)
+        if !s.mixer.isNeutral {
+            u.mixer = ColorMixer.table(s.mixer)
+        }
         if wantsLUT, let t = context.techLUT {
             u[.techDomMin] = Vec4(t.domainMin, 0)
             u[.techDomScale] = Vec4(t.domainScale, 0)

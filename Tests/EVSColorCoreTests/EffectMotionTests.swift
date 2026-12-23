@@ -95,6 +95,106 @@ final class EffectMotionTests: XCTestCase {
         }
     }
 
+    /// A scratch keeps its place on the film for a while, but no two frames show it alike.
+    func testScratchesComeAndGo() {
+        var film = FilmSettings()
+        film.dust = 100
+        func long(_ frame: Int) -> [EffectMotion.FilmMark] {
+            EffectMotion.filmMarks(film, at: (Double(frame) + 0.5) / 24, aspect: 1.78).filter { $0.kind == .scratch && $0.size > 0.6 }
+        }
+        var with = 0, stayed = 0, pairs = 0
+        var strengths = Set<Double>(), widths = Set<Double>()
+        for frame in 0..<1200 {
+            let now = long(frame), next = long(frame + 1)
+            with += now.isEmpty ? 0 : 1
+            for m in now {
+                strengths.insert(m.strength)
+                widths.insert(m.width)
+                XCTAssertEqual(m.y, 0, "from top to bottom")
+                XCTAssertLessThan(abs(m.angle), 0.01, "upright, or as good as")
+                XCTAssertTrue(m.width > 0.0002 && m.width < 0.002)
+            }
+            if !now.isEmpty, !next.isEmpty {
+                pairs += 1
+                stayed += now.contains { a in next.contains { abs($0.x - a.x) < 0.012 } } ? 1 : 0
+            }
+        }
+        XCTAssertGreaterThan(with, 120, "scratches are common on dirty film")
+        XCTAssertLessThan(with, 900, "and still not on every frame")
+        // Not always: one scratch ends and another begins somewhere else.
+        XCTAssertGreaterThan(Double(stayed), Double(pairs) * 0.8, "the next frame has it in nearly the same place")
+        XCTAssertGreaterThan(strengths.count, with / 2, "never twice as strong")
+        XCTAssertGreaterThan(widths.count, with / 2)
+        // Short ones too, and some that are gone with their frame.
+        let all = (0..<1200).flatMap { EffectMotion.filmMarks(film, at: (Double($0) + 0.5) / 24, aspect: 1.78) }
+        let short = all.filter { $0.kind == .scratch && $0.size < 0.3 }
+        XCTAssertGreaterThan(short.count, 600)
+        XCTAssertTrue(short.contains { $0.strength < 0 } && short.contains { $0.strength > 0 })
+        // Clean film has few.
+        film.dust = 10
+        let clean = (0..<1200).flatMap { EffectMotion.filmMarks(film, at: (Double($0) + 0.5) / 24, aspect: 1.78) }
+        XCTAssertLessThan(clean.filter { $0.kind == .scratch }.count * 4, all.filter { $0.kind == .scratch }.count)
+    }
+
+    /// Size makes the dirt larger or smaller and leaves it where it was.
+    func testSizeScalesTheDirt() {
+        XCTAssertEqual(EffectMotion.scale(50), 1)
+        XCTAssertEqual(EffectMotion.scale(100), 3, accuracy: 1e-12)
+        XCTAssertEqual(EffectMotion.scale(0), 1.0 / 3, accuracy: 1e-12)
+        XCTAssertEqual(EffectMotion.scale(400), 3, accuracy: 1e-12)
+        var film = FilmSettings()
+        film.dust = 80
+        for frame in [0, 7, 100, 333] {
+            let time = Double(frame) / 24 + 0.01
+            let usual = EffectMotion.filmMarks(film, at: time, aspect: 1.78)
+            var large = film, small = film
+            large.size = 100
+            small.size = 0
+            let larger = EffectMotion.filmMarks(large, at: time, aspect: 1.78)
+            let smaller = EffectMotion.filmMarks(small, at: time, aspect: 1.78)
+            XCTAssertEqual(larger.count, usual.count)
+            XCTAssertEqual(smaller.count, usual.count)
+            for (m, (l, s)) in zip(usual, zip(larger, smaller)) {
+                XCTAssertEqual(l.kind, m.kind)
+                XCTAssertEqual(l.strength, m.strength)
+                if m.kind == .scratch {
+                    XCTAssertEqual(l.x, m.x)
+                    XCTAssertEqual(l.size, m.size, "a scratch is as long as it was")
+                } else {
+                    XCTAssertEqual(l.size, m.size * 3, accuracy: 1e-12)
+                    XCTAssertEqual(s.size, m.size / 3, accuracy: 1e-12)
+                }
+                XCTAssertEqual(l.width, m.width * 3.0.squareRoot(), accuracy: 1e-12, "and wider, though not as much")
+                XCTAssertEqual(s.width, m.width / 3.0.squareRoot(), accuracy: 1e-12)
+            }
+        }
+        var leaks = LeakSettings.starting
+        let usual = EffectMotion.leaks(leaks, at: 3, aspect: 1.78)
+        leaks.size = 100
+        for (l, m) in zip(EffectMotion.leaks(leaks, at: 3, aspect: 1.78), usual) {
+            XCTAssertEqual(l.length, m.length * 2.5, accuracy: 1e-12)
+            XCTAssertEqual(l.width, m.width * 2.5, accuracy: 1e-12)
+            XCTAssertEqual(l.x, m.x)
+            XCTAssertEqual(l.strength, m.strength)
+        }
+    }
+
+    /// Grades saved before there was a Size look as they did.
+    func testSizeIsSavedAndOldGradesAreUnchanged() throws {
+        let json = #"{"glitch":{"amount":40,"style":"tape"},"film":{"dust":30},"leaks":{"amount":20}}"#
+        let old = try JSONDecoder().decode(GradeSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(old.glitch.size, 50)
+        XCTAssertEqual(old.film.size, 50)
+        XCTAssertEqual(old.leaks.size, 50)
+        var g = old
+        g.glitch.size = 5
+        g.film.size = 90
+        g.leaks.size = 70
+        XCTAssertEqual(try JSONDecoder().decode(GradeSettings.self, from: try JSONEncoder().encode(g)), g)
+        XCTAssertEqual(GlitchSettings.starting.size, 50)
+        XCTAssertEqual(FilmSettings.starting.size, 50)
+    }
+
     func testFlickerIsEven() {
         var film = FilmSettings()
         film.flicker = 100

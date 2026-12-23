@@ -485,6 +485,8 @@ public struct GlitchSettings: EffectSettings {
     public var amount: Double = 0
     /// 0…100: how often it breaks up.
     public var frequency: Double = 50
+    /// 0…100: how coarse the damage is, from fine blocks and thin lines to big ones.
+    public var size: Double = 50
     /// 1…20: another run of accidents.
     public var variation: Double = 1
 
@@ -499,6 +501,7 @@ public struct GlitchSettings: EffectSettings {
         style = c.value(.style, d.style)
         amount = c.value(.amount, d.amount)
         frequency = c.value(.frequency, d.frequency)
+        size = c.value(.size, d.size)
         variation = c.value(.variation, d.variation)
     }
 }
@@ -510,6 +513,8 @@ public struct FilmSettings: EffectSettings {
     public var dust: Double = 0
     public var flicker: Double = 0
     public var wobble: Double = 0
+    /// 0…100: how large the dust and hairs are, and how wide the scratches.
+    public var size: Double = 50
     /// 1…20: another piece of film.
     public var variation: Double = 1
 
@@ -538,7 +543,7 @@ public struct FilmSettings: EffectSettings {
     }()
 
     private enum CodingKeys: String, CodingKey {
-        case enabled, dust, flicker, wobble, variation
+        case enabled, dust, flicker, wobble, size, variation
     }
 
     public init(from decoder: Decoder) throws {
@@ -548,6 +553,7 @@ public struct FilmSettings: EffectSettings {
         dust = c.value(.dust, d.dust)
         flicker = c.value(.flicker, d.flicker)
         wobble = c.value(.wobble, d.wobble)
+        size = c.value(.size, d.size)
         variation = c.value(.variation, d.variation)
     }
 }
@@ -558,6 +564,8 @@ public struct LeakSettings: EffectSettings {
     /// 0…100.
     public var amount: Double = 0
     public var speed: Double = 50
+    /// 0…100: how large the patches of light are.
+    public var size: Double = 50
     /// 1…20: another set of leaks.
     public var variation: Double = 1
 
@@ -571,6 +579,7 @@ public struct LeakSettings: EffectSettings {
         enabled = c.value(.enabled, d.enabled)
         amount = c.value(.amount, d.amount)
         speed = c.value(.speed, d.speed)
+        size = c.value(.size, d.size)
         variation = c.value(.variation, d.variation)
     }
 }
@@ -761,8 +770,10 @@ public struct GradeSettings: Codable, Equatable {
     public var input = InputSettings()
     public var lens = LensSettings()
     public var basic = BasicSettings()
+    public var mixer = MixerSettings()
     public var wheels = WheelSettings()
     public var look = LookSettings()
+    public var speed = SpeedSettings()
     public var blur = BlurSettings()
     public var echo = EchoSettings()
     public var glow = GlowSettings()
@@ -786,8 +797,10 @@ public struct GradeSettings: Codable, Equatable {
         input = c.value(.input, InputSettings())
         lens = c.value(.lens, LensSettings())
         basic = c.value(.basic, BasicSettings())
+        mixer = c.value(.mixer, MixerSettings())
         wheels = c.value(.wheels, WheelSettings())
         look = c.value(.look, LookSettings())
+        speed = c.value(.speed, SpeedSettings())
         blur = c.value(.blur, BlurSettings())
         echo = c.value(.echo, EchoSettings())
         glow = c.value(.glow, GlowSettings())
@@ -804,13 +817,14 @@ public struct GradeSettings: Codable, Equatable {
         masks = c.value(.masks, [])
     }
 
-    /// The same grade with the input and lens sections of another — used when pasting a
-    /// look onto footage from another camera, where what describes the footage should
-    /// stay put.
+    /// The same grade with the input, lens and speed sections of another — used when
+    /// pasting a look onto footage from another camera, where what describes the footage
+    /// should stay put.
     public func keepingInput(of other: GradeSettings) -> GradeSettings {
         var g = self
         g.input = other.input
         g.lens = other.lens
+        g.speed = other.speed
         return g
     }
 }
