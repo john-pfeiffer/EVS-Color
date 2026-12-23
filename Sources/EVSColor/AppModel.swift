@@ -118,8 +118,8 @@ final class AppModel: ObservableObject {
     }
 
     /// The page of the inspector that is open. A mask is outlined and can be dragged in
-    /// the viewer only while the Masks page is open, so it never gets in the way of
-    /// judging the picture.
+    /// the viewer only while the Masks page is open, and the centre of a blur only on the
+    /// Effects page, so they never get in the way of judging the picture.
     @Published var inspectorTab = InspectorTab(rawValue: UserDefaults.standard.string(forKey: "inspectorTab") ?? "") ?? .grade {
         didSet {
             guard inspectorTab != oldValue else { return }
@@ -226,6 +226,12 @@ final class AppModel: ObservableObject {
     /// dragged in the viewer.
     var editableMask: MaskLayer? {
         inspectorTab == .masks && isInspectorInView ? selectedMask : nil
+    }
+
+    /// The centre of a zoom or spin blur while the Effects page is open and in view.
+    var editableBlurCenter: MaskPoint? {
+        guard inspectorTab == .effects, isInspectorInView, grade.blur.isOn, grade.blur.style.hasCenter else { return nil }
+        return MaskPoint(x: grade.blur.centerX, y: grade.blur.centerY)
     }
 
     // MARK: - Focus mode
@@ -395,7 +401,8 @@ final class AppModel: ObservableObject {
                     continue
                 }
                 let camera = await MediaProbe.camera(of: url, kind: kind)
-                let item = MediaItem(url: url, kind: kind, camera: camera)
+                let lens = await MediaProbe.recordedLens(of: url, kind: kind)
+                let item = MediaItem(url: url, kind: kind, camera: camera, recordedLens: lens)
                 items.append(item)
                 firstID = firstID ?? item.id
                 let id = item.id
@@ -512,12 +519,15 @@ final class AppModel: ObservableObject {
         saveSession()
     }
 
-    /// A new file starts ungraded, with the input settings last used for its camera.
+    /// A new file starts ungraded, with the input settings last used for its camera and
+    /// the lens it was shot with straightened. The lens is not remembered per camera: a
+    /// GoPro changes it from clip to clip.
     private func defaultGrade(for item: MediaItem) -> GradeSettings {
         var g = GradeSettings()
         if let camera = item.camera, let input = cameraDefaults[camera] {
             g.input = input
         }
+        g.lens = item.defaultLens
         return g
     }
 
@@ -549,6 +559,11 @@ final class AppModel: ObservableObject {
             pushUndo(grade)
         }
         grade = next
+    }
+
+    /// A slider or a handle is being dragged.
+    var isInteracting: Bool {
+        interactionStart != nil
     }
 
     func beginInteraction() {
@@ -608,7 +623,7 @@ final class AppModel: ObservableObject {
         hasClipboard = true
     }
 
-    /// Pastes everything except the input section, which belongs to the footage.
+    /// Pastes everything except the input and lens sections, which belong to the footage.
     func pasteGrade() {
         guard let clipboard else { return }
         change { $0 = clipboard.keepingInput(of: $0) }
@@ -672,7 +687,9 @@ final class AppModel: ObservableObject {
     }
 
     private func pushOverlay() {
-        viewer.overlayMask = showMaskOverlay && inspectorTab == .masks && isInspectorInView ? selectedMaskID : nil
+        let editing = inspectorTab == .masks && isInspectorInView ? selectedMaskID : nil
+        viewer.overlayMask = showMaskOverlay ? editing : nil
+        viewer.holdsStill = editing != nil
     }
 
     // MARK: - LUTs
@@ -764,6 +781,7 @@ final class AppModel: ObservableObject {
         // Presets carry the look, not the camera settings.
         var stored = grade
         stored.input = InputSettings()
+        stored.lens = LensSettings()
         if let index = presets.firstIndex(where: { $0.name == trimmed }) {
             presets[index].grade = stored
         } else {

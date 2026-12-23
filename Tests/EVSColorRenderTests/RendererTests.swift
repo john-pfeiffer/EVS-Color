@@ -307,6 +307,102 @@ final class RendererTests: XCTestCase {
         }
     }
 
+    // MARK: Lens
+
+    /// A picture in which every pixel's red and green say where it is.
+    func positionPixels(width: Int, height: Int) -> [Float] {
+        var px = [Float](repeating: 1, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                px[i] = (Float(x) + 0.5) / Float(width)
+                px[i + 1] = (Float(y) + 0.5) / Float(height)
+                px[i + 2] = 0.5
+            }
+        }
+        return px
+    }
+
+    /// The shader and `LensMap` must agree on where every point comes from, for every lens
+    /// and whichever way up the footage is.
+    func testLensLookupMatchesTheMap() throws {
+        let r = try makeRenderer()
+        let w = 512, h = 288
+        let texture = try r.makeSourceTexture(width: w, height: h, rgba: positionPixels(width: w, height: h))
+        for mode in [LensMode.wide, .superView, .hyperView] {
+            var options = FrameOptions(settings: GradeSettings())
+            options.ditherAmplitude = 0
+            options.settings.lens = LensSettings(mode: mode)
+            options.settings.lens.amount = mode == .superView ? 70 : 100
+            let map = try XCTUnwrap(LensMap(options.settings.lens, aspect: Double(w) / Double(h)))
+            for turns in 0..<4 {
+                let source = FrameSource(pixels: .rgb(texture), storedWidth: w, storedHeight: h, quarterTurns: turns)
+                let outTexture = try r.renderImage(source: source, options: options)
+                let dw = outTexture.width, dh = outTexture.height
+                let out = Renderer.readPixels(outTexture)
+                var worst: Float = 0
+                var info = ""
+                for y in stride(from: 0, to: dh, by: 3) {
+                    for x in stride(from: 0, to: dw, by: 3) {
+                        let u = (Float(x) + 0.5) / Float(dw), v = (Float(y) + 0.5) / Float(dh)
+                        let stored = [Vec2(u, v), Vec2(v, 1 - u), Vec2(1 - u, 1 - v), Vec2(1 - v, u)][turns]
+                        let expected = map.source(at: stored)
+                        let got = pixel(out, dw, x, y)
+                        let e = max(abs(got.x - expected.x), abs(got.y - expected.y))
+                        if e > worst || e.isNaN {
+                            worst = e.isNaN ? .infinity : e
+                            info = "at (\(x), \(y)): expected \(expected), got \(got)"
+                        }
+                    }
+                }
+                XCTAssertLessThan(worst, 0.003, "\(mode), \(turns) turns \(info)")
+            }
+        }
+    }
+
+    func testLensIsLeftOutOfTheOriginalAndFollowsItsSettings() throws {
+        let r = try makeRenderer()
+        let w = 128, h = 72
+        let px = positionPixels(width: w, height: h)
+        let plain = try render(r, px, w, h) { _ in }
+        let original = try render(r, px, w, h) {
+            $0.settings.lens = LensSettings(mode: .wide)
+            $0.bypass = true
+        }
+        let straight = try render(r, px, w, h) { $0.settings.lens = LensSettings(mode: .wide) }
+        let zoomed = try render(r, px, w, h) {
+            $0.settings.lens = LensSettings(mode: .wide)
+            $0.settings.lens.zoom = 50
+        }
+        let off = try render(r, px, w, h) { _ in }
+        // Straightened, the right edge shows a point some way in from the recorded edge;
+        // zoomed in, one further in still.
+        let edge = { (image: [Float]) in pixel(image, w, w - 1, h / 2).x }
+        XCTAssertEqual(edge(original), edge(plain), accuracy: 0.002, "the original keeps its bend")
+        XCTAssertLessThan(edge(straight), edge(plain) - 0.05)
+        XCTAssertLessThan(edge(zoomed), edge(straight) - 0.05, "a new setting is taken up")
+        XCTAssertEqual(off, plain, "switched off again, nothing is left of it")
+        assertColor(pixel(straight, w, w / 2, h / 2), pixel(plain, w, w / 2, h / 2), accuracy: 0.003, "the centre stays put")
+    }
+
+    func testLensIsAppliedToTheEffectsBuffersToo() throws {
+        // The blurred copy must show the same straightened picture as the sharp one. On a
+        // smooth ramp blurring changes nothing, so any difference is a shift between them.
+        let r = try makeRenderer()
+        let w = 256, h = 144
+        let px = positionPixels(width: w, height: h)
+        let sharp = try render(r, px, w, h) { $0.settings.lens = LensSettings(mode: .superView) }
+        let blurred = try render(r, px, w, h) {
+            $0.settings.lens = LensSettings(mode: .superView)
+            $0.settings.blurVignette.amount = 60
+            $0.settings.blurVignette.size = 0
+            $0.settings.blurVignette.feather = 0
+        }
+        for (x, y) in [(60, 40), (200, 40), (60, 110), (210, 100)] {
+            assertColor(pixel(blurred, w, x, y), pixel(sharp, w, x, y), accuracy: 0.01, "(\(x), \(y))")
+        }
+    }
+
     // MARK: Effects
 
     func render(_ r: Renderer, _ pixels: [Float], _ w: Int, _ h: Int, _ configure: (inout FrameOptions) -> Void) throws -> [Float] {
@@ -433,7 +529,7 @@ final class RendererTests: XCTestCase {
         let grey = solidPixels(width: w, height: h, Vec3(repeating: 0.5))
         let out = try render(r, grey, w, h) {
             $0.settings.grain.amount = 100
-            $0.seed = 3
+            $0.time = 0.1
         }
         var sum: Float = 0, sumSq: Float = 0
         for i in 0..<(w * h) {

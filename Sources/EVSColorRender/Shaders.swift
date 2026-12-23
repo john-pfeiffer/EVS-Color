@@ -8,7 +8,7 @@ import Foundation
 /// `UniformSlot`, so the two sides cannot drift apart in layout.
 enum Shaders {
     static var source: String {
-        header + GradeUniforms.metalStructSource + body
+        header + GradeUniforms.metalStructSource + body + EffectShaders.helpers + StyleShaders.helpers + passes + EffectShaders.passes + StyleShaders.passes
     }
 
     static let header = #"""
@@ -297,6 +297,28 @@ enum Shaders {
         return uv;
     }
 
+    // Where a point of the straightened picture was recorded, both in stored-frame uv: the
+    // twin of `LensMap.source`. The table holds one quadrant of the picture, and is read
+    // by hand because a sampler's own weights are too coarse for positions. The footprint
+    // is scaled by how much the lens squeezes or spreads the picture here.
+    static float2 evs_lens(texture2d<float> table, float size, float2 uv, thread float2 &footprint) {
+        float n = size - 1.0;
+        float2 d = uv - 0.5;
+        float2 p = min(abs(d) * 2.0, float2(1.0)) * n;
+        float2 base = min(floor(p), float2(n - 1.0));
+        float2 f = p - base;
+        uint2 i = uint2(base);
+        float2 c00 = table.read(i).rg;
+        float2 c10 = table.read(i + uint2(1, 0)).rg;
+        float2 c01 = table.read(i + uint2(0, 1)).rg;
+        float2 c11 = table.read(i + uint2(1, 1)).rg;
+        float2 across = mix(c10 - c00, c11 - c01, f.y);
+        float2 down = mix(c01 - c00, c11 - c10, f.x);
+        footprint = 2.0 * n * (abs(across) * footprint.x + abs(down) * footprint.y);
+        float2 o = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+        return 0.5 + select(o, -o, d < float2(0.0));
+    }
+
     static float3 evs_source_tap(texture2d<float> texA, texture2d<float> texB, sampler s,
                                  float2 uv, float lod, constant Uniforms &u) {
         if (u.frameA.z > 0.5) {
@@ -312,14 +334,16 @@ enum Shaders {
 
     // footprint: how much stored-frame uv one output pixel covers. When the picture is
     // being shrunk, four taps (plus mip levels where the texture has them) stand in for
-    // a proper area filter so fine detail does not shimmer.
+    // a proper area filter so fine detail does not shimmer. A straightened picture is
+    // shrunk by different amounts across the frame; there the taps move apart gradually,
+    // so no line shows where they begin.
     static float3 evs_source(texture2d<float> texA, texture2d<float> texB, sampler s,
-                             float2 uv, float2 footprint, constant Uniforms &u) {
+                             float2 uv, float2 footprint, bool straightened, constant Uniforms &u) {
         float2 texels = footprint * u.imageSize.xy;
         float m = max(texels.x, texels.y);
         if (m > 1.25) {
             float lod = max(log2(m) - 1.0, 0.0);
-            float2 o = footprint * 0.25;
+            float2 o = footprint * (straightened ? 0.25 * saturate((m - 1.25) * 4.0) : 0.25);
             float3 sum = evs_source_tap(texA, texB, s, uv + float2(-o.x, -o.y), lod, u);
             sum += evs_source_tap(texA, texB, s, uv + float2(o.x, -o.y), lod, u);
             sum += evs_source_tap(texA, texB, s, uv + float2(-o.x, o.y), lod, u);
@@ -327,6 +351,22 @@ enum Shaders {
             return sum * 0.25;
         }
         return evs_source_tap(texA, texB, s, uv, 0.0, u);
+    }
+
+    // Display uv -> where the file has that point, with the lens straightened. Also gives
+    // the footprint of one output pixel there.
+    static float2 evs_recorded(texture2d<float> lensTable, float2 uv, thread float2 &footprint, constant Uniforms &u) {
+        int turns = int(u.outA.w + 0.5);
+        float2 suv = evs_orient(uv, turns);
+        footprint = abs(u.viewA.xy);
+        if (turns == 1 || turns == 3) {
+            footprint = float2(footprint.y, footprint.x);
+        }
+        // Before/after shows the file untouched, so with the bend it was shot with.
+        if (u.lensA.x > 0.5 && u.frameA.y < 0.5) {
+            return evs_lens(lensTable, u.lensA.y, suv, footprint);
+        }
+        return suv;
     }
 
     // ---------------------------------------------------------------- effects helpers
@@ -381,11 +421,37 @@ enum Shaders {
     static float evs_edge_distance(float2 uv) {
         return length((uv - 0.5) * 2.0) * 0.70710678;
     }
+    """#
+
+    static let passes = #"""
+
+    // What belongs to the file rather than the picture: noise and grain, which are fixed to
+    // the image and not the screen, and a dither against banding at the output bit depth.
+    static float3 evs_finish(float3 c, float2 uv, float2 position, constant Uniforms &u) {
+        if (u.frameA.y < 0.5) {
+            float2 suv = evs_orient(uv, int(u.outA.w + 0.5));
+            if (u.noiseA.x > 0.0) {
+                c = saturate(c + evs_sensor_noise(c, suv * u.imageSize.xy, u));
+            }
+            if (u.grainA.x > 0.0) {
+                float2 gp = suv * u.imageSize.xy / u.grainA.y + float2(u.grainA.z * 37.0, u.grainA.z * 91.0);
+                float n = evs_value_noise(gp) + evs_value_noise(gp * 1.93 + 17.0) - 1.0;
+                float lg = dot(c, EVS_LUMA);
+                c += n * u.grainA.x * (1.0 - 0.6 * lg * lg);
+            }
+        }
+        if (u.grainA.w > 0.0) {
+            float dn = evs_hash(position + float2(u.grainA.z * 13.0, 7.0)) + evs_hash(position + float2(31.0, u.grainA.z * 5.0 + 3.0)) - 1.0;
+            c += dn * u.grainA.w;
+        }
+        return saturate(c);
+    }
 
     // ---------------------------------------------------------------- main pass
     //
-    // Used twice per frame: once into the small effects buffer (effects switched off
-    // by the uniforms) and once into the final target.
+    // Used up to three times per frame: into the prepared picture when an effect needs one
+    // to work on, into the small effects buffer (effects switched off by the uniforms) and
+    // into the final target.
 
     fragment float4 evs_main_fragment(VOut in [[stage_in]],
                                       constant Uniforms &u [[buffer(0)]],
@@ -395,31 +461,55 @@ enum Shaders {
                                       texture3d<float> lookLUT [[texture(3)]],
                                       texture2d<float> smallTex [[texture(4)]],
                                       texture2d<float> glowTex [[texture(5)]],
+                                      texture2d<float> lensTable [[texture(6)]],
+                                      texture2d<float> prepared [[texture(7)]],
+                                      texture2d<float> hazeTex [[texture(8)]],
+                                      constant float4 *marks [[buffer(1)]],
                                       sampler lin [[sampler(0)]]) {
         float2 uv = in.pos.xy * u.viewA.xy + u.viewA.zw;
-        float bg = u.outA.x;
-        if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+        bool preparing = u.stageA.y > 0.5;
+        bool unfinished = u.stageA.z > 0.5;
+        if (preparing || unfinished) {
+            // The pixels along the rim repeat the picture's edge, for the samples between.
+            uv = clamp(uv, float2(0.0), float2(1.0));
+        } else if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+            float bg = u.outA.x;
             return float4(bg, bg, bg, 1.0);
         }
 
-        int turns = int(u.outA.w + 0.5);
-        float2 suv = evs_orient(uv, turns);
-        float2 footprint = abs(u.viewA.xy);
-        if (turns == 1 || turns == 3) {
-            footprint = float2(footprint.y, footprint.x);
-        }
-        float3 src = evs_source(texA, texB, lin, suv, footprint, u);
-
         float3 c;
         float overlay = 0.0;
-        if (u.frameA.y > 0.5) {
-            // Before/after: show the source untouched.
-            c = saturate(src);
+        int start = int(u.stageA.x + 0.5);
+        if (start == 2) {
+            // The grade is done, and so is any blur.
+            float4 ready = u.splitA.x > 0.0 ? evs_split(prepared, lin, uv, u) : evs_prepared(prepared, lin, uv, u);
+            c = evs_compress(ready.rgb);
+            overlay = ready.a;
         } else {
-            GradeResult g = evs_grade(src, uv, u, techLUT, lookLUT);
-            c = g.color;
-            overlay = g.overlay;
+            // The grade and its masks belong to the picture, wherever the camera points.
+            float2 seen = evs_camera(uv, u);
+            float3 src;
+            if (start == 1) {
+                src = evs_prepared(prepared, lin, seen, u).rgb;
+            } else {
+                float2 footprint;
+                float2 at = evs_recorded(lensTable, seen, footprint, u);
+                src = evs_source(texA, texB, lin, at, footprint, u.lensA.x > 0.5 && u.frameA.y < 0.5, u);
+            }
+            if (u.frameA.y > 0.5) {
+                // Before/after: show the source untouched.
+                c = saturate(src);
+            } else {
+                GradeResult g = evs_grade(src, seen, u, techLUT, lookLUT);
+                c = g.color;
+                overlay = g.overlay;
+            }
+        }
+        if (preparing) {
+            return float4(evs_expand(c), overlay);
+        }
 
+        if (u.frameA.y < 0.5) {
             float d = evs_edge_distance(uv);
 
             // Blur vignette: blur radius grows towards the edge of the frame.
@@ -433,11 +523,24 @@ enum Shaders {
                 }
             }
 
+            // Haze: part of the light spread wide, the rest where it was.
+            if (u.hazeA.x > 0.0) {
+                float2 hsize = max(floor(u.smallSize.xy * 0.5), float2(1.0));
+                float3 spread = evs_bicubic_level(hazeTex, lin, uv, 0.0, hsize);
+                c = evs_compress(mix(evs_expand(c), spread, u.hazeA.x));
+            }
+
             // Glow: screen the blurred highlights back over the picture.
             if (u.glowA.x > 0.0) {
                 float2 gsize = max(floor(u.smallSize.xy * 0.5), float2(1.0));
                 float3 glow = evs_bicubic_level(glowTex, lin, uv, 0.0, gsize) * u.glowA.x;
                 c = 1.0 - (1.0 - c) * (1.0 - saturate(glow));
+            }
+
+            // Light leaks reach the film in the camera, before anything a projector does.
+            float2 place = (uv - 0.5) * float2(u.frameA.x, 1.0);
+            if (u.filmA.z > 0.5) {
+                c = evs_leaks(c, place, marks, u);
             }
 
             // Vignette.
@@ -450,12 +553,12 @@ enum Shaders {
                 }
             }
 
-            // Grain, fixed to the image rather than the screen.
-            if (u.grainA.x > 0.0) {
-                float2 gp = suv * u.imageSize.xy / u.grainA.y + float2(u.grainA.z * 37.0, u.grainA.z * 91.0);
-                float n = evs_value_noise(gp) + evs_value_noise(gp * 1.93 + 17.0) - 1.0;
-                float lg = dot(c, EVS_LUMA);
-                c += n * u.grainA.x * (1.0 - 0.6 * lg * lg);
+            // Old film.
+            if (u.filmA.x != 0.0) {
+                c = evs_flicker(c, place, u);
+            }
+            if (u.filmA.y > 0.5) {
+                c = evs_film_marks(c, place, marks, u);
             }
         }
 
@@ -464,12 +567,10 @@ enum Shaders {
             c = mix(c, float3(1.0, 0.16, 0.12), overlay * 0.45);
         }
 
-        // Dither away banding at the output bit depth.
-        if (u.grainA.w > 0.0) {
-            float dn = evs_hash(in.pos.xy + float2(u.grainA.z * 13.0, 7.0)) + evs_hash(in.pos.xy + float2(31.0, u.grainA.z * 5.0 + 3.0)) - 1.0;
-            c += dn * u.grainA.w;
+        if (unfinished) {
+            return float4(saturate(c), 1.0);
         }
-        return float4(saturate(c), 1.0);
+        return float4(evs_finish(c, uv, in.pos.xy, u), 1.0);
     }
 
     // ---------------------------------------------------------------- pyramid
@@ -503,7 +604,7 @@ enum Shaders {
         return float4(c * w, 1.0);
     }
 
-    // Sum several levels of the highlight pyramid into one soft glow.
+    // Sum several levels of a pyramid into one soft glow, or haze.
     fragment float4 evs_glow_fragment(VOut in [[stage_in]],
                                       constant Uniforms &u [[buffer(0)]],
                                       texture2d<float> brightTex [[texture(5)]],
@@ -513,7 +614,7 @@ enum Shaders {
         float3 sum = float3(0.0);
         float wsum = 0.0;
         for (int k = 1; k <= 6; k++) {
-            float dk = (float(k) - u.glowA.w) / 1.2;
+            float dk = (float(k) - u.glowA.w) / u.hazeA.z;
             float w = exp(-0.5 * dk * dk);
             sum += evs_bicubic_level(brightTex, lin, uv, float(k), gsize) * w;
             wsum += w;

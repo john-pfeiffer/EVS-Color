@@ -37,6 +37,29 @@ BIN="$(swift build -c release --show-bin-path)"
 POINTER="$BIN/evs-pointer"
 cp "$SAMPLES/sample-photo.png" "$SAMPLES/$LONG_NAME"
 
+# The sample clip with the note a GoPro leaves in its files about the lens, here "W" for
+# Wide. The header is the last thing in the file, so it can grow without moving the video.
+python3 - "$SAMPLES/sample-flog.mov" "$SAMPLES/sample-gopro.mov" <<'PY' || exit 1
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+at = 0
+while True:
+    size, kind = struct.unpack(">I4s", data[at:at + 8])
+    if size == 1:
+        size = struct.unpack(">Q", data[at + 8:at + 16])[0]
+    if kind == b"moov":
+        break
+    at += size
+assert at + size == len(data), "the header is not at the end of the file"
+def box(kind, body):
+    return struct.pack(">I4s", len(body) + 8, kind) + body
+note = b"VFOV" + b"c" + bytes([1]) + struct.pack(">H", 1) + b"W\0\0\0"
+udta = box(b"udta", box(b"GPMF", b"DEVC" + bytes([0, 4]) + struct.pack(">H", len(note) // 4) + note))
+moov = data[at + 8:]
+first = struct.unpack(">I", moov[:4])[0]
+open(sys.argv[2], "wb").write(data[:at] + box(b"moov", moov[:first] + udta + moov[first:]))
+PY
+
 # A small creative LUT for the LUT library: warm highlights, cool shadows.
 python3 - "$SUPPORT/LUTs/Warm Cool.cube" <<'PY'
 import sys
@@ -54,7 +77,8 @@ with open(sys.argv[1], "w") as f:
 PY
 cp "$SUPPORT/LUTs/Warm Cool.cube" "$SUPPORT/LUTs/$LONG_LUT.cube"
 
-# seed <movie|photo|long> <grades JSON, with MOVIE, PHOTO and LONG standing for the sample paths>
+# seed <movie|photo|long|chart|gopro> <grades JSON, with the same words in capitals
+# standing for the sample paths>
 seed() {
   python3 - "$SUPPORT" "$SAMPLES" "$1" "$2" "$LONG_NAME" <<'PY'
 import json, os, sys
@@ -63,11 +87,13 @@ paths = {
     "MOVIE": os.path.join(samples, "sample-flog.mov"),
     "PHOTO": os.path.join(samples, "sample-photo.png"),
     "LONG": os.path.join(samples, long_name),
+    "CHART": os.path.join(samples, "sample-wide.png"),
+    "GOPRO": os.path.join(samples, "sample-gopro.mov"),
 }
 data = json.loads(grades)
 files = [paths["MOVIE"], paths["PHOTO"]]
-if selected == "long":
-    files.append(paths["LONG"])
+if selected not in ("movie", "photo"):
+    files.append(paths[selected.upper()])
 session = {"files": files, "selected": paths[selected.upper()]}
 if "selectedMask" in data:
     session["selectedMask"] = data.pop("selectedMask")
@@ -82,7 +108,7 @@ saved() {
   python3 - "$SUPPORT" "$SAMPLES" "$LONG_NAME" "$@" <<'PY'
 import json, os, sys
 support, samples, long_name, which = sys.argv[1:5]
-name = {"MOVIE": "sample-flog.mov", "PHOTO": "sample-photo.png", "LONG": long_name}[which]
+name = {"MOVIE": "sample-flog.mov", "PHOTO": "sample-photo.png", "LONG": long_name, "GOPRO": "sample-gopro.mov"}[which]
 value = json.load(open(os.path.join(support, "grades.json"))).get(os.path.join(samples, name), {})
 for key in sys.argv[5:]:
     value = value[int(key)] if isinstance(value, list) else value.get(key, {})
@@ -131,7 +157,7 @@ resize() {
 # Where things are, for the pointer, in window points from the window's top-left corner.
 # The inspector is 340 wide on the right. The left column holds the top bar (44), the
 # viewer, the transport (44) and the strip (100). In the inspector, the histogram and
-# tabs take 144; the Grade page's first dropdown and first slider follow from that.
+# tabs take 144; the Grade page's first dropdown and its sliders follow from that.
 place() {
   LEFT_W=$(( CUR_W - 340 ))
   BAR_Y=22
@@ -139,7 +165,8 @@ place() {
   ORIGINAL_X=$(( LEFT_W - 187 ))
   FIELD_X=$(( CUR_W - 124 ))
   PROFILE_Y=198
-  EXPOSURE_Y=344
+  ZOOM_Y=404
+  EXPOSURE_Y=484
   EXPOSURE_ZERO_X=$(( CUR_W - 148 ))
   # The sample photo is 3:2 and is shown with 24 points around it; the radial mask's
   # centre starts 72% across and 20% down.
@@ -154,6 +181,7 @@ KEY_EXPORT='tell application "System Events" to keystroke "e" using command down
 KEY_RETURN='tell application "System Events" to key code 36'
 KEY_ESCAPE='tell application "System Events" to key code 53'
 KEY_DOWN='tell application "System Events" to key code 125'
+KEY_RIGHT='tell application "System Events" to key code 124'
 
 launch() {
   open "$APP" --args -ApplePersistenceIgnoreState YES "$@"
@@ -269,7 +297,78 @@ seed photo "$PHOTO_GRADE"
 launch -inspectorTab effects
 capture 5-photo-effects
 quit_app
+# Zoom blur: drag its centre on the picture, then switch it off and on again with the
+# switch in its row, which is the first on the page.
+seed photo '{"PHOTO": {"blur": {"amount": 45}, "vignette": {"amount": 40, "enabled": false}}}'
+launch -inspectorTab effects
+CENTER_X=$(( 24 + IMAGE_W / 2 ))
+CENTER_Y=$(( 44 + (CUR_H - 188) / 2 ))
+pointer move "$CENTER_X" "$CENTER_Y"
+capture_pointer 5b-blur-zoom
+pointer down "$CENTER_X" "$CENTER_Y"
+pointer dragto $(( CENTER_X + IMAGE_W / 5 )) $(( CENTER_Y - IMAGE_H / 5 ))
+pointer up $(( CENTER_X + IMAGE_W / 5 )) $(( CENTER_Y - IMAGE_H / 5 ))
+sleep 2
+capture 5c-blur-centre-moved
+EFFECT_CENTER="$(saved PHOTO blur centerX), $(saved PHOTO blur centerY)"
+pointer click $(( CUR_W - 30 )) 162
+sleep 2
+capture 5d-blur-switched-off
+EFFECT_OFF="$(saved PHOTO blur enabled) with amount $(saved PHOTO blur amount)"
+pointer click $(( CUR_W - 30 )) 162
+sleep 2
+EFFECT_ON="$(saved PHOTO blur enabled) with amount $(saved PHOTO blur amount)"
+quit_app
+seed photo '{"PHOTO": {"blur": {"amount": 40, "style": "spin"}, "haze": {"amount": 60}}}'
+launch -inspectorTab effects
+capture 5e-spin-and-haze
+quit_app
+seed photo '{"PHOTO": {"colorSplit": {"amount": 80}, "noise": {"amount": 60}}}'
+launch -inspectorTab effects
+capture 5f-split-and-noise
+quit_app
+# Echo: jump to the middle of the clip, where the earlier frames have to be read from the
+# file, and step on by one.
+seed movie '{"MOVIE": {"input": {"profile": 1}, "echo": {"amount": 100, "spacing": 100, "copies": 4}}}'
+launch -inspectorTab effects
+pointer click $(( (180 + LEFT_W - 84) / 2 )) $(( CUR_H - 122 ))
+sleep 2
+capture 5g-echo-after-a-jump
+press "$KEY_RIGHT" 2
+capture 5h-echo-one-frame-on
+press "$KEY_SPACE" 2
+capture 5i-echo-playing
+quit_app
+# The effects that move by themselves, in the middle of the clip. The glitch's seventh
+# variation has a burst there.
+seed movie '{"MOVIE": {"input": {"profile": 1}, "shake": {"amount": 70, "style": "hits"}, "leaks": {"amount": 60}}}'
+launch -inspectorTab effects
+pointer click $(( (180 + LEFT_W - 84) / 2 )) $(( CUR_H - 122 ))
+sleep 2
+capture 5j-shake-and-leaks
+quit_app
+seed movie '{"MOVIE": {"input": {"profile": 1}, "glitch": {"amount": 60, "frequency": 100, "variation": 7}}}'
+launch -inspectorTab effects
+pointer click $(( (180 + LEFT_W - 84) / 2 )) $(( CUR_H - 122 ))
+sleep 2
+capture 5k-glitch
+quit_app
+seed photo '{"PHOTO": {"glitch": {"amount": 60, "style": "tape"}, "film": {"dust": 80, "flicker": 40, "wobble": 40}}}'
+launch -inspectorTab effects
+capture 5l-tape-and-old-film-on-a-photo
+quit_app
+# With a mask selected the camera rests, so the picture is as it would be without a shake.
+seed movie '{"MOVIE": {"input": {"profile": 1}, "shake": {"amount": 100},
+  "masks": [{"id": "'"$MASK_ID"'", "name": "Radial 1", "shape": "radial", "centerX": 0.6, "centerY": 0.3, "radiusX": 0.2, "radiusY": 0.25, "exposure": -1}]},
+  "selectedMask": "'"$MASK_ID"'"}'
+launch -inspectorTab masks
+pointer click $(( (180 + LEFT_W - 84) / 2 )) $(( CUR_H - 122 ))
+sleep 2
+capture 5m-mask-while-shaking
+quit_app
+echo "::notice title=Effects::blur centre 0.5, 0.5 -> $EFFECT_CENTER (expected about 0.7, 0.3); its switch: $EFFECT_OFF (expected False, 45), then $EFFECT_ON (expected True, 45); $(grep -c 'echo: [1-9][0-9]* earlier frames read' "$OUT/window.log") times earlier frames were read for the echo (expected 2)"
 
+seed photo "$PHOTO_GRADE"
 launch -inspectorTab masks
 capture 6-photo-masks
 # The radial mask's centre handle: hover it, then drag it down and to the left.
@@ -283,6 +382,27 @@ sleep 2
 capture 6d-mask-after
 quit_app
 echo "::notice title=Mask drag with a real mouse::centre 0.72, 0.2 -> $(saved PHOTO masks 0 centerX), $(saved PHOTO masks 0 centerY) (expected about 0.56, 0.44)"
+
+# ---- The lens: straight lines as a GoPro bends them, straightened, and zoomed in.
+seed chart '{}'
+launch -inspectorTab grade
+capture 6e-lens-as-shot
+quit_app
+seed chart '{"CHART": {"lens": {"mode": "wide"}}}'
+launch -inspectorTab grade
+capture 6f-lens-straightened
+quit_app
+# A clip that says it was shot in Wide opens straightened. Nothing is saved until
+# something is changed, so its Zoom is then set by pressing in the middle of the slider.
+seed gopro '{}'
+launch -inspectorTab grade
+capture 6g-lens-from-the-file
+pointer down "$EXPOSURE_ZERO_X" "$ZOOM_Y"
+pointer up "$EXPOSURE_ZERO_X" "$ZOOM_Y"
+sleep 2
+capture 6h-lens-zoomed
+quit_app
+echo "::notice title=Lens read from the file::$(saved GOPRO lens) (expected mode wide, amount 100, zoom about 50)"
 
 # ---- A real export through the interface: dialog, save panel, then the written file.
 export_through_ui() {
@@ -363,7 +483,6 @@ quit_app
 # to control and each shows where focus is; the arrow keys move a focused slider.
 KEY_TAB='tell application "System Events" to key code 48'
 KEY_BACKTAB='tell application "System Events" to key code 48 using shift down'
-KEY_RIGHT='tell application "System Events" to key code 124'
 capture_small() {
   screencapture -x -t jpg "$OUT/$1.jpg" || echo "note: screencapture failed for $1"
 }
@@ -381,19 +500,19 @@ quit_app
 # is reached moves by one step, and nothing else changes.
 seed photo "$PHOTO_GRADE"
 launch -inspectorTab grade
-for i in $(seq 1 38); do
+for i in $(seq 1 40); do
   press "$KEY_TAB" 0.3
   press "$KEY_RIGHT" 0.3
   capture_small "k-grade-$(printf %02d "$i")"
 done
 quit_app
-echo "::notice title=Keyboard alone::after Tab and right arrow at 38 stops, Light and Colour are $(saved PHOTO basic) (they started as exposure -0.3, temperature 15, the rest 0)"
+echo "::notice title=Keyboard alone::after Tab and right arrow at 40 stops, Light and Colour are $(saved PHOTO basic) (they started as exposure -0.3, temperature 15, the rest 0)"
 
 # The same page with Tab alone, twice round, to see the whole order and that every
 # stop is reached again after the inspector has scrolled.
 seed photo "$PHOTO_GRADE"
 launch -inspectorTab grade
-for i in $(seq 1 84); do
+for i in $(seq 1 88); do
   press "$KEY_TAB" 0.25
   capture_small "k-order-$(printf %02d "$i")"
 done
@@ -436,14 +555,16 @@ defaults write NSGlobalDomain AppleKeyboardUIMode -int 0
 
 # ---- Speed: one slider dragged back and forth, on a photo and on a video. The app times
 # the drag itself and writes the figures to its log, which is read at the end.
+# speed_drag [height of the slider], Exposure unless another is given.
 speed_drag() {
-  POINTER_PAUSE=0 pointer down "$EXPOSURE_ZERO_X" "$EXPOSURE_Y"
+  local y="${1:-$EXPOSURE_Y}"
+  POINTER_PAUSE=0 pointer down "$EXPOSURE_ZERO_X" "$y"
   for leg in 1 2 3 4; do
-    POINTER_PAUSE=0 pointer dragto $(( EXPOSURE_ZERO_X + 70 )) "$EXPOSURE_Y"
-    POINTER_PAUSE=0 pointer dragto $(( EXPOSURE_ZERO_X - 70 )) "$EXPOSURE_Y"
+    POINTER_PAUSE=0 pointer dragto $(( EXPOSURE_ZERO_X + 70 )) "$y"
+    POINTER_PAUSE=0 pointer dragto $(( EXPOSURE_ZERO_X - 70 )) "$y"
   done
-  POINTER_PAUSE=0 pointer dragto "$EXPOSURE_ZERO_X" "$EXPOSURE_Y"
-  pointer up "$EXPOSURE_ZERO_X" "$EXPOSURE_Y"
+  POINTER_PAUSE=0 pointer dragto "$EXPOSURE_ZERO_X" "$y"
+  pointer up "$EXPOSURE_ZERO_X" "$y"
   sleep 1
 }
 seed photo "$PHOTO_GRADE"
@@ -457,6 +578,29 @@ quit_app
 # And once more on the photo with the interface's grain switched off, to see what it costs.
 seed photo "$PHOTO_GRADE"
 launch -inspectorTab grade -grain NO
+speed_drag
+quit_app
+# And the lens's Zoom, which works out a new lens table at every step, on the lens that
+# takes the most working out.
+seed photo '{"PHOTO": {"lens": {"mode": "hyperView"}}}'
+launch -inspectorTab grade
+speed_drag "$ZOOM_Y"
+quit_app
+# And with the heaviest effects on, on a photo and on a video.
+HEAVY='"blur": {"amount": 60}, "haze": {"amount": 50}, "glow": {"amount": 40}, "colorSplit": {"amount": 50}, "noise": {"amount": 40}'
+seed photo '{"PHOTO": {'"$HEAVY"'}}'
+launch -inspectorTab grade
+speed_drag
+quit_app
+seed movie '{"MOVIE": {"input": {"profile": 1}, "echo": {"amount": 60}, '"$HEAVY"'}}'
+launch -inspectorTab grade
+speed_drag
+quit_app
+
+# And with all of them.
+seed movie '{"MOVIE": {"input": {"profile": 1}, "echo": {"amount": 60}, "shake": {"amount": 60}, "leaks": {"amount": 50},
+  "glitch": {"amount": 50, "style": "tape"}, "film": {"dust": 60, "flicker": 40, "wobble": 40}, '"$HEAVY"'}}'
+launch -inspectorTab grade
 speed_drag
 quit_app
 
@@ -622,8 +766,8 @@ quit_app
 sleep 2
 kill "$LOG_STREAM" 2>/dev/null
 # GitHub shows only ten notices from one step, so the app's own figures share two.
-# The three timed drags are the only ones with this many steps, and come in this order.
-SPEED_LABELS=("photo" "video" "photo with the grain switched off")
+# The timed drags are the only ones with this many steps, and come in this order.
+SPEED_LABELS=("photo" "video" "photo with the grain switched off" "lens zoom on a photo" "photo with five effects" "video with six effects" "video with ten effects")
 SPEED_INDEX=0
 SPEED=""
 while read -r line; do

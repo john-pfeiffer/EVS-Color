@@ -154,6 +154,24 @@ if let profile = simulate {
     if let path = dumpSimulated { writePPM(image, path) }
 }
 
+// Straighten the lens first, as the shader does: it grades what it samples.
+if let map = LensMap(settings.lens, aspect: Double(image.width) / Double(image.height)) {
+    let recorded = image
+    func pixel(_ x: Int, _ y: Int) -> Vec3 {
+        recorded.pixels[min(max(y, 0), recorded.height - 1) * recorded.width + min(max(x, 0), recorded.width - 1)]
+    }
+    for y in 0..<image.height {
+        for x in 0..<image.width {
+            let uv = map.source(at: Vec2((Float(x) + 0.5) / Float(image.width), (Float(y) + 0.5) / Float(image.height)))
+            let sx = uv.x * Float(image.width) - 0.5, sy = uv.y * Float(image.height) - 0.5
+            let ix = Int(sx.rounded(.down)), iy = Int(sy.rounded(.down))
+            let above = mix3(pixel(ix, iy), pixel(ix + 1, iy), sx - Float(ix))
+            let below = mix3(pixel(ix, iy + 1), pixel(ix + 1, iy + 1), sx - Float(ix))
+            image.pixels[y * image.width + x] = mix3(above, below, sy - Float(iy))
+        }
+    }
+}
+
 let pipeline = ReferencePipeline(
     settings: settings, aspect: Float(image.width) / Float(image.height), techLUT: tech, lookLUT: look)
 var out = image

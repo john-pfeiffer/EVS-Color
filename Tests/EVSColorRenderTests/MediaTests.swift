@@ -197,6 +197,129 @@ final class MediaTests: XCTestCase {
         XCTAssertGreaterThan(lastProgress, 0)
     }
 
+    /// The bars of the test clip must end up in the exported file where the lens map says.
+    func testLensCorrectionIsExported() async throws {
+        _ = try makeRenderer()
+        let sourceURL = try makeTestMovie()
+        defer { try? FileManager.default.removeItem(at: sourceURL) }
+        var settings = GradeSettings()
+        settings.lens = LensSettings(mode: .wide)
+        // Zoomed in, so the bars move by far more than the width of their edges.
+        settings.lens.zoom = 60
+        let map = try XCTUnwrap(LensMap(settings.lens, aspect: 320.0 / 180))
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("evs-lens-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: out) }
+        var options = VideoExportOptions()
+        options.codec = .proRes422HQ
+        try await VideoExporter().export(
+            source: sourceURL, destination: out, settings: settings, techLUT: nil, lookLUT: nil,
+            options: options, progress: { _ in })
+        let movie = try await decodeMovie(out)
+        XCTAssertEqual(movie.width, 320)
+        XCTAssertEqual(movie.height, 180)
+        var moved = 0
+        for y in [6, 90, 173] {
+            for x in 0..<320 {
+                let position = map.source(at: Vec2((Float(x) + 0.5) / 320, (Float(y) + 0.5) / 180)).x * 4
+                // Next to a change of bar the two run together.
+                guard abs(position - position.rounded()) > 0.1 || position.rounded() == 0 || position.rounded() == 4 else { continue }
+                let bar = min(Int(position), 3)
+                assertColor(pixel(movie.firstFrame, 320, x, y), saturate3(expectedRGB(forBar: testBars[bar])),
+                            accuracy: 0.05, "bar \(bar) at (\(x), \(y))")
+                if bar != min(x / 80, 3) { moved += 1 }
+            }
+        }
+        XCTAssertGreaterThan(moved, 0, "the bars should not be where they were recorded")
+    }
+
+    // MARK: Echo
+
+    /// Sends the work off and waits for it, which cannot be done from an async test directly.
+    private func finish(_ cb: MTLCommandBuffer) {
+        cb.commit()
+        cb.waitUntilCompleted()
+    }
+
+    /// Where the moving column of a frame begins, on the CPU.
+    private func columnStart(_ buffer: CVPixelBuffer) -> Int? {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0) else { return nil }
+        let row = (base + 40 * CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)).assumingMemoryBound(to: UInt16.self)
+        return (0..<CVPixelBufferGetWidth(buffer)).first { row[$0] >> 6 > 500 }
+    }
+
+    func testEarlierFramesAreReadFromTheFile() async throws {
+        let url = try makeTestMovie(frames: 36, fill: fillMovingColumn)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let asset = AVURLAsset(url: url)
+        // Halfway through frames 20 and 12, exactly on frame 7, and before the clip begins.
+        let times = [20.5 / 24, 12.5 / 24, 7.0 / 24, -0.2]
+        let frames = try await EarlierFrames.read(from: asset, at: times, frameDuration: 1.0 / 24)
+        XCTAssertEqual(frames.count, 3)
+        for (frame, number) in zip(frames, [7, 12, 20]) {
+            XCTAssertEqual(frame.time, Double(number) / 24, accuracy: 0.002)
+            XCTAssertEqual(Double(try XCTUnwrap(columnStart(frame.buffer))), Double(number * 8), accuracy: 2)
+        }
+        let none = try await EarlierFrames.read(from: asset, at: [-0.5], frameDuration: 1.0 / 24)
+        XCTAssertTrue(none.isEmpty)
+    }
+
+    /// A paused picture in the viewer, with its echo read from the file, is the frame that
+    /// ends up in the exported file.
+    func testPausedEchoIsWhatIsExported() async throws {
+        let r = try makeRenderer()
+        let url = try makeTestMovie(frames: 30, fill: fillMovingColumn)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var settings = GradeSettings()
+        settings.echo.amount = 90
+        settings.echo.copies = 3
+        settings.echo.spacing = 45
+        settings.blur.amount = 10
+        settings.colorSplit.amount = 40
+        let shown = 24, time = Double(shown) / 24
+
+        // As the viewer does it after a jump.
+        let asset = AVURLAsset(url: url)
+        let cache = try PixelBufferTextureCache(device: r.device)
+        let moments = Renderer.echoTimes(settings.echo, at: time)
+        let earlier = try await EarlierFrames.read(from: asset, at: moments, frameDuration: 1.0 / 24)
+        XCTAssertEqual(earlier.count, 3)
+        XCTAssertTrue(r.needsEarlierFrames(for: settings.echo, at: time, frameDuration: 1.0 / 24))
+        for frame in earlier {
+            let made = try XCTUnwrap(cache.makeSource(from: frame.buffer, quarterTurns: 0))
+            let cb = try XCTUnwrap(r.commandQueue.makeCommandBuffer())
+            try r.keep(made.source, time: frame.time, echo: settings.echo, current: time, commandBuffer: cb)
+            finish(cb)
+            withExtendedLifetime(made.keepAlive) {}
+        }
+        XCTAssertFalse(r.needsEarlierFrames(for: settings.echo, at: time, frameDuration: 1.0 / 24))
+        let current = try await EarlierFrames.read(from: asset, at: [time], frameDuration: 1.0 / 24)
+        let made = try XCTUnwrap(cache.makeSource(from: try XCTUnwrap(current.first).buffer, quarterTurns: 0))
+        var options = FrameOptions(settings: settings)
+        options.time = time
+        options.ditherAmplitude = 0
+        let viewer = Renderer.readPixels(try r.renderImage(source: made.source, options: options))
+        withExtendedLifetime(made.keepAlive) {}
+
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("evs-echo-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: out) }
+        var exportOptions = VideoExportOptions()
+        exportOptions.codec = .proRes422HQ
+        try await VideoExporter().export(
+            source: url, destination: out, settings: settings, techLUT: nil, lookLUT: nil,
+            options: exportOptions, progress: { _ in })
+        let file = try await decodeMovie(out, frame: shown)
+        XCTAssertEqual(file.frameCount, 30)
+        var echoes = 0
+        for x in stride(from: 2, to: 318, by: 1) {
+            let a = pixel(viewer, 320, x, 90), b = pixel(file.firstFrame, 320, x, 90)
+            XCTAssertEqual(a.y, b.y, accuracy: 0.03, "green at \(x)")
+            if a.y > 0.15, x < shown * 8 - 24 { echoes += 1 }
+        }
+        XCTAssertGreaterThan(echoes, 20, "the echo is there")
+    }
+
     func testRotatedVideoIsExportedUpright() async throws {
         _ = try makeRenderer()
         // A clip flagged as needing a quarter turn clockwise, as a camera held vertically writes.

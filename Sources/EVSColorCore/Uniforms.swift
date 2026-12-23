@@ -27,7 +27,8 @@ public enum UniformSlot: Int, CaseIterable {
     case viewA
     /// w, h, 1/w, 1/h of the source image and of the small effects buffer.
     case imageSize, smallSize
-    /// x: amount, y: threshold, z: knee, w: pyramid centre level.
+    /// x: amount, y: threshold, z: knee, w: pyramid centre level (which the haze pass
+    /// borrows for its own).
     case glowA
     /// x: max blur radius (fraction of image height), y: falloff centre, z: falloff half-width.
     case blurVigA
@@ -37,6 +38,42 @@ public enum UniformSlot: Int, CaseIterable {
     case grainA
     /// x: background grey, y/z: chroma sample offset in uv, w: source orientation (quarter turns clockwise).
     case outA
+    /// x: straighten the lens, y: points along each side of the lens table.
+    case lensA
+    /// Where the main pass starts — x: 0 the file, 1 a prepared source, 2 a prepared
+    /// picture; y: 1 when it stops after the grade, to prepare a picture; z: 1 when it
+    /// stops before the noise, to finish a picture for the glitch pass.
+    case stageA
+    /// Picture uv → uv in the prepared texture: `uv * xy + zw`.
+    case stageMap
+    /// w, h, 1/w, 1/h of the prepared texture.
+    case stageSize
+    /// Blur — x/y: centre, z: style, w: travel from one sample to the next.
+    case blurA
+    /// Directional blur — x/y: its direction in picture heights, z: turn on the way, for
+    /// the blur of a camera shake.
+    case blurB
+    /// x: copies in the echo; their weights follow, and w of `echoB` is 1 / the sum of all.
+    case echoA, echoB
+    /// x: amount, y: pyramid centre level, z: spread over the levels.
+    case hazeA
+    /// x: how far the colours part, in picture heights, y: style.
+    case splitA
+    /// x: amount, y: size in source pixels, z: colour, w: number of the frame.
+    case noiseA
+    /// x: source pixels per output pixel.
+    case noiseB
+    /// The camera — x/y: where it points, in picture heights from the middle, z/w: cosine
+    /// and sine of its turn, times the part of the picture shown.
+    case poseA
+    /// x: the camera has moved.
+    case poseB
+    /// Old film and light leaks — x: brightness in stops, y: marks, z: leaks.
+    case filmA
+    /// Glitch — x: strength now, y: pattern, z: style, w: amount.
+    case glitchA
+    /// x: seconds, y: number of the frame, z: where the crease starts.
+    case glitchB
     /// R′G′B′ → Y′, Cb, Cr sample rows (xyz · rgb + w), used when rendering for export.
     case toY, toCb, toCr
 }
@@ -293,23 +330,43 @@ public struct GradeUniforms: Equatable {
         }
 
         // --- Effects ----------------------------------------------------------------
+        // One that is off keeps an amount of 0, which is what the shader looks at.
+        let blur = s.blur
+        let angle = blur.angle * .pi / 180
+        u[.blurA] = Vec4(Float(blur.centerX), Float(blur.centerY), Float(BlurStyle.allCases.firstIndex(of: blur.style) ?? 0), 0)
+        u[.blurB] = Vec4(Float(cos(angle)), Float(-sin(angle)), 0, 0)
         u[.glowA] = Vec4(
-            Float(s.glow.amount / 100),
+            s.glow.isOn ? Float(s.glow.amount / 100) : 0,
             Float(s.glow.threshold / 100),
             0.15,
             Float(1 + s.glow.radius / 100 * 4))
+        u[.hazeA] = Vec4(
+            s.haze.isOn ? Float(s.haze.amount / 100 * 0.75) : 0,
+            Float(1.5 + s.haze.size / 100 * 4),
+            1.8,
+            0)
         u[.blurVigA] = Vec4(
-            Float(s.blurVignette.amount / 100 * 0.03),
+            s.blurVignette.isOn ? Float(s.blurVignette.amount / 100 * 0.03) : 0,
             Float(0.2 + s.blurVignette.size / 100),
             Float(0.03 + s.blurVignette.feather / 100 * 0.57),
             0)
         u[.vigA] = Vec4(
-            Float(s.vignette.amount / 100),
+            s.vignette.isOn ? Float(s.vignette.amount / 100) : 0,
             Float(0.2 + s.vignette.size / 100),
             Float(0.03 + s.vignette.feather / 100 * 0.57),
             0)
+        u[.splitA] = Vec4(
+            s.colorSplit.isOn ? Float(pow(s.colorSplit.amount / 100, 1.5) * 0.045) : 0,
+            Float(ColorSplitStyle.allCases.firstIndex(of: s.colorSplit.style) ?? 0),
+            0,
+            0)
+        u[.noiseA] = Vec4(
+            s.noise.isOn ? Float(pow(s.noise.amount / 100, 1.4) * 0.13) : 0,
+            Float(0.8 + s.noise.size / 100 * 3.2),
+            Float(s.noise.color / 100),
+            0)
         u[.grainA] = Vec4(
-            Float(s.grain.amount / 100 * 0.12),
+            s.grain.isOn ? Float(s.grain.amount / 100 * 0.12) : 0,
             Float(1 + s.grain.size / 100 * 3),
             0,
             0)

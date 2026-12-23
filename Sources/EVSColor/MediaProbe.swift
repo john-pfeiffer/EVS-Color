@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import EVSColorCore
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -15,9 +16,14 @@ struct MediaItem: Identifiable, Equatable {
     let kind: MediaKind
     /// Camera make and model, when the file says; input settings are remembered per camera.
     var camera: String?
+    /// The field of view a GoPro clip was shot in, when the file says.
+    var recordedLens: GoProLens?
     var thumbnail: NSImage?
 
     var name: String { url.lastPathComponent }
+
+    /// How the lens is straightened until told otherwise.
+    var defaultLens: LensSettings { LensSettings(mode: recordedLens?.correction ?? .off) }
 }
 
 /// Looks at files without opening them in the viewer.
@@ -85,6 +91,11 @@ enum MediaProbe {
         }
         if !cleanMake.isEmpty { return cleanMake }
         return cameraFromFileName(url.deletingPathExtension().lastPathComponent)
+    }
+
+    /// The field of view a GoPro clip was shot in. Photos are not looked at.
+    static func recordedLens(of url: URL, kind: MediaKind) async -> GoProLens? {
+        kind == .video ? GoProFile.lens(of: url) : nil
     }
 
     /// Cameras that write no make or model into their video files can still be told
