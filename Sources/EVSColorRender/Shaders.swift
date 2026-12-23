@@ -199,6 +199,77 @@ enum Shaders {
         return saturate(c);
     }
 
+    // ---------------------------------------------------------------- colour mixer
+    //
+    // The twin of `ColorMixer.apply`.
+
+    // Hue in sixths of the circle: 0 red, 1 yellow, 2 green, 3 aqua, 4 blue, 5 magenta.
+    static float evs_hue(float3 c, float mx, float chroma) {
+        float h;
+        if (c.r >= mx) {
+            h = (c.g - c.b) / chroma;
+        } else if (c.g >= mx) {
+            h = 2.0 + (c.b - c.r) / chroma;
+        } else {
+            h = 4.0 + (c.r - c.g) / chroma;
+        }
+        return h < 0.0 ? h + 6.0 : h;
+    }
+
+    // Back into range by taking colour out, which keeps the hue and the brightness l.
+    static float3 evs_fit(float3 c, float l) {
+        float mx = max(c.r, max(c.g, c.b));
+        float mn = min(c.r, min(c.g, c.b));
+        float t = 1.0;
+        if (mx > 1.0) {
+            t = min(t, (1.0 - l) / (mx - l));
+        }
+        if (mn < 0.0) {
+            t = min(t, l / (l - mn));
+        }
+        return saturate(float3(l) + (c - float3(l)) * t);
+    }
+
+    static float3 evs_mixer(float3 c, constant Uniforms &u) {
+        float mx = max(c.r, max(c.g, c.b));
+        float mn = min(c.r, min(c.g, c.b));
+        float chroma = mx - mn;
+        // Grey has no hue to go by.
+        if (chroma < 1e-4) {
+            return c;
+        }
+        float h = evs_hue(c, mx, chroma);
+        float t = h * 2.0;
+        float cell = floor(t);
+        int i = int(cell) % 12;
+        float4 m = mix(u.mixer[i], u.mixer[(i + 1) % 12], t - cell);
+        float l = dot(c, EVS_LUMA);
+
+        // Hue: turned around the grey axis, and as bright as it was.
+        if (m.x != 0.0) {
+            float3 full = saturate(abs(fract((h + m.x) / 6.0 + float3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0);
+            float3 turned = float3(mn) + full * chroma;
+            float lt = dot(turned, EVS_LUMA);
+            c = evs_fit(turned * (l / max(lt, 1e-4)), l);
+        }
+
+        // Saturation.
+        c = evs_fit(float3(l) + (c - float3(l)) * m.y, l);
+
+        // Brightness, for as far as the pixel has the colour at all.
+        float stops = m.z * smoothstep(0.0, 0.3, chroma / (mx + 0.1));
+        float gain = exp2(stops);
+        if (gain > 1.0) {
+            // Brighter as the colour it is, as far as that goes, and paler from there.
+            float top = max(c.r, max(c.g, c.b));
+            float fits = min(gain, 1.0 / max(top, 1e-3));
+            c = 1.0 - (1.0 - c * fits) * (fits / gain);
+        } else {
+            c *= gain;
+        }
+        return saturate(c);
+    }
+
     static float evs_mask_coverage(MaskU m, float aspect, float2 uv, float3 c) {
         float2 p = float2((uv.x - m.m0.x) * aspect, uv.y - m.m0.y);
         float2 q = float2(p.x * m.m0.z + p.y * m.m0.w, -p.x * m.m0.w + p.y * m.m0.z);
@@ -253,6 +324,11 @@ enum Shaders {
 
         // 4. Contrast, tone, wheels, saturation.
         c = evs_primaries(c, u);
+
+        // 4b. One colour at a time.
+        if (u.lutA.w > 0.5) {
+            c = evs_mixer(c, u);
+        }
 
         // 5. Local adjustments.
         GradeResult r;

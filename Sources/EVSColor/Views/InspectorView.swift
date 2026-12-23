@@ -52,6 +52,7 @@ private struct GradePage: View {
             LensSection()
             LightSection()
             ColorSection()
+            MixerSection()
             WheelsSection()
             LookSection()
         }
@@ -246,6 +247,76 @@ private struct ColorSection: View {
     }
 }
 
+/// One colour of the picture at a time: its hue, how strong it is and how bright.
+private struct MixerSection: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
+
+    var body: some View {
+        let mixer = model.grade.mixer
+        let band = model.mixerBand
+        InspectorSection("Colour mixer", isModified: !mixer.isNeutral, onReset: {
+            model.change { $0.mixer = MixerSettings() }
+        }) {
+            HStack(spacing: 0) {
+                ForEach(MixerBand.allCases) { each in
+                    MixerSwatch(band: each, isSelected: each == band, isChanged: !mixer[each].isNeutral) {
+                        model.mixerBand = each
+                    }
+                }
+            }
+            // The swatches' own room would set the first and last in from the column.
+            .padding(.horizontal, -Theme.Space.x2)
+            GradeSlider(title: "Hue", value: model.binding(\.mixer[band].hue))
+            GradeSlider(title: "Saturation", value: model.binding(\.mixer[band].saturation))
+            GradeSlider(title: "Brightness", value: model.binding(\.mixer[band].brightness))
+        }
+    }
+}
+
+/// One of the mixer's colours. The one being changed has a ring, and a dot marks each
+/// that has been changed, so the row shows at a glance what the mixer is doing.
+private struct MixerSwatch: View {
+    let band: MixerBand
+    let isSelected: Bool
+    let isChanged: Bool
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    private static let size: CGFloat = 14
+    /// The gap between the colour and its ring.
+    private static let gap: CGFloat = 3
+
+    var body: some View {
+        let ring = Self.size + Self.gap * 2
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Circle()
+                    // Muted, like the colour wheels: enough to tell the colours apart.
+                    .fill(Color(hue: band.hue / 360, saturation: 0.7, brightness: 0.85))
+                    .opacity(isEnabled ? (isSelected || hovering ? 1 : 0.7) : 0.2)
+                    .frame(width: Self.size, height: Self.size)
+                    .frame(width: ring, height: ring)
+                    .overlay(Circle().strokeBorder(isSelected && isEnabled ? Theme.Palette.active : Color.clear, lineWidth: 1.5))
+                Circle()
+                    .fill(isChanged ? (isEnabled ? Theme.Palette.textTertiary : Theme.Palette.textDisabled) : Color.clear)
+                    .frame(width: 3, height: 3)
+            }
+            // From the top, so that the focus ring lands on the colour's own ring.
+            .frame(maxWidth: .infinity)
+            .frame(height: Theme.Size.control, alignment: .top)
+            .contentShape(Rectangle())
+        }
+        .evsButtonStyle(EVSBareButtonStyle(ring: Circle(), ringSize: CGSize(width: ring, height: ring), ringAlignment: .top))
+        .onHover { hovering = $0 }
+        .evsTooltip(band.displayName)
+        .accessibilityLabel(band.displayName)
+        .accessibilityValue(isChanged ? "Changed" : "Unchanged")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 private struct WheelsSection: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var gradeChanges: GradeChanges
@@ -330,6 +401,7 @@ private struct EffectsPage: View {
             }
             EffectSection("Light leaks", \.leaks) {
                 AmountSlider(\.leaks)
+                GradeSlider(title: "Size", value: model.binding(\.leaks.size), range: 0...100, defaultValue: LeakSettings.starting.size)
                 GradeSlider(title: "Speed", value: model.binding(\.leaks.speed), range: 0...100, defaultValue: LeakSettings.starting.speed)
                     .disabled(!isVideo)
                 GradeSlider(title: "Variation", value: model.binding(\.leaks.variation), range: 1...20, defaultValue: 1)
@@ -347,6 +419,8 @@ private struct EffectsPage: View {
                     options: GlitchStyle.allCases.map { (value: $0, title: $0.displayName) })
                     .padding(.bottom, Theme.Space.x1)
                 AmountSlider(\.glitch)
+                // Finer or coarser damage, with as much of the picture damaged as before.
+                GradeSlider(title: "Size", value: model.binding(\.glitch.size), range: 0...100, defaultValue: GlitchSettings.starting.size)
                 GradeSlider(title: "How often", value: model.binding(\.glitch.frequency), range: 0...100, defaultValue: GlitchSettings.starting.frequency)
                     .disabled(!isVideo)
                 GradeSlider(title: "Variation", value: model.binding(\.glitch.variation), range: 1...20, defaultValue: 1)
@@ -357,6 +431,7 @@ private struct EffectsPage: View {
             }
             EffectSection("Old film", \.film) {
                 GradeSlider(title: "Dust", value: model.binding(\.film.dust), range: 0...100, defaultValue: FilmSettings.starting.dust)
+                GradeSlider(title: "Size", value: model.binding(\.film.size), range: 0...100, defaultValue: FilmSettings.starting.size)
                 // A single picture neither flickers nor wobbles.
                 GradeSlider(title: "Flicker", value: model.binding(\.film.flicker), range: 0...100, defaultValue: FilmSettings.starting.flicker)
                     .disabled(!isVideo)

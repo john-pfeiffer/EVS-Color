@@ -428,17 +428,20 @@ public final class Renderer {
             // Kept small enough for the shader's single precision.
             u[.glitchB] = Vec4(
                 Float(time.truncatingRemainder(dividingBy: 1000)), Float(options.frameNumber),
-                Float((s.glitch.variation.rounded() * 0.618).truncatingRemainder(dividingBy: 1)), 0)
+                Float((s.glitch.variation.rounded() * 0.618).truncatingRemainder(dividingBy: 1)),
+                Float(EffectMotion.scale(s.glitch.size)))
         }
     }
 
-    /// The dirt on the film and the leaks, two rows of numbers each, dirt first.
+    /// The dirt on the film, three rows of numbers for each mark, and then the leaks, two
+    /// rows each.
     static func marks(_ options: FrameOptions, aspect: Double) -> [Vec4] {
         let time = options.moment
         var rows: [Vec4] = []
         for m in EffectMotion.filmMarks(options.settings.film, at: time, aspect: aspect) {
             rows.append(Vec4(Float(m.x), Float(m.y), Float(m.size), Float(m.angle)))
             rows.append(Vec4(Float(m.kind.rawValue), Float(m.bend), Float(m.strength), Float(m.seed)))
+            rows.append(Vec4(Float(m.width), Float(m.tone), 0, 0))
         }
         for (i, l) in EffectMotion.leaks(options.settings.leaks, at: time, aspect: aspect).enumerated() {
             rows.append(Vec4(Float(l.x), Float(l.y), Float(cos(l.angle)), Float(sin(l.angle))))

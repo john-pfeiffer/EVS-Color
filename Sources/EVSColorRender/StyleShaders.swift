@@ -25,7 +25,7 @@ enum StyleShaders {
     // over the other with red on the open side, so weak light is deep red, and as it gets
     // stronger it reaches the green layer and then the blue: orange, yellow, white.
     static float3 evs_leaks(float3 c, float2 p, constant float4 *marks, constant Uniforms &u) {
-        int first = int(u.filmA.y + 0.5) * 2;
+        int first = int(u.filmA.y + 0.5) * 3;
         int count = int(u.filmA.z + 0.5);
         float3 l = float3(0.0);
         for (int i = 0; i < count; i++) {
@@ -51,46 +51,67 @@ enum StyleShaders {
 
     // ---------------------------------------------------------------- old film
 
-    // Dust, hairs and scratches. Each lets the lamp through or holds it back, a little
-    // out of focus, because dirt lies on the film and not in the picture.
+    // How much of a pixel `f` wide is covered by a line of half-width `w`, `d` from its
+    // middle. Drawn like this a thin line gets fainter in a small picture, not fatter.
+    static float evs_line(float d, float w, float f) {
+        return saturate((min(d + 0.5 * f, w) - max(d - 0.5 * f, -w)) / f);
+    }
+
+    // Dust, hairs and scratches. Each lets the lamp through or holds it back. Dust is a
+    // little out of focus, because it lies on the film and not in the picture.
     static float3 evs_film_marks(float3 c, float2 p, constant float4 *marks, constant Uniforms &u) {
         int count = int(u.filmA.y + 0.5);
         float soft = max(0.0011, 0.9 * abs(u.viewA.y));
+        // Hairs and scratches are finer than dust and drawn sharper.
+        float fine = max(0.00055, abs(u.viewA.y));
         for (int i = 0; i < count; i++) {
-            float4 a = marks[i * 2];
-            float4 b = marks[i * 2 + 1];
+            float4 a = marks[i * 3];
+            float4 b = marks[i * 3 + 1];
+            float4 e = marks[i * 3 + 2];
             float size = a.z;
             float2 d = p - a.xy;
             int kind = int(b.x + 0.5);
             float cover = 0.0;
+            float3 light = float3(0.96, 0.95, 0.92);
             if (kind == 2) {
-                // Along the whole height, wandering a little, worn away in places.
-                float x = d.x - 0.0016 * (evs_value_noise(float2(p.y * 3.0 + b.w, b.w)) - 0.5) * 2.0;
-                if (abs(x) > size * 5.0 + soft * 3.0) {
+                // A scratch runs along the film: straight, and leaning as far as it moved
+                // sideways since the frame before.
+                float x = abs(d.x - a.w * d.y);
+                if (x > e.x * 2.0 + fine || abs(d.y) > size) {
                     continue;
                 }
-                float wear = smoothstep(0.18, 0.7, evs_value_noise(float2(p.y * 5.0 + b.w * 7.0, b.w * 3.0)))
-                    * (0.75 + 0.25 * evs_value_noise(float2(p.y * 90.0, b.w * 11.0)));
-                cover = (1.0 - smoothstep(0.0, size + soft, abs(x))) * wear;
-                // The groove throws a faint edge the other way.
-                float edge = (1.0 - smoothstep(size, size + soft, abs(x - size * 2.2))) * wear * 0.35;
-                c = b.z > 0.0 ? c * (1.0 - edge * b.z) : mix(c, float3(0.9), edge * -b.z);
+                float ends = 1.0 - smoothstep(-0.05, 0.0, abs(d.y) - size);
+                // Broken off in places and gritty all along, differently on every frame.
+                float hold = -0.35 + 0.95 * b.y;
+                float gaps = smoothstep(hold - 0.18, hold + 0.18, evs_value_noise(float2(p.y * 4.5 + b.w * 17.0, b.w * 5.0)));
+                float grit = 0.5 + 0.5 * evs_value_noise(float2(p.y * 150.0 + b.w * 31.0, b.w * 9.0));
+                float wide = e.x * (0.55 + 0.9 * evs_value_noise(float2(p.y * 13.0 + b.w * 3.0, b.w * 2.0)));
+                cover = evs_line(x, wide, fine) * ends * gaps * grit;
+                // A deep one has reached the film's colours.
+                if (e.y > 0.5) {
+                    light = e.y > 0.75 ? float3(0.80, 0.90, 1.0) : float3(0.78, 0.95, 0.82);
+                }
             } else {
-                if (dot(d, d) > size * size * 3.2 + soft * soft * 16.0) {
-                    continue;
-                }
                 float2 q = float2(d.x * cos(a.w) + d.y * sin(a.w), -d.x * sin(a.w) + d.y * cos(a.w));
                 if (kind == 1) {
+                    if (dot(d, d) > size * size * 2.2 + fine * fine * 4.0) {
+                        continue;
+                    }
                     float x = clamp(q.x / size, -1.0, 1.0);
-                    // One lazy curve, one that turns the other way, and a kink or two.
-                    float other = sin(b.w * 7.0) * 0.5;
-                    float kink = evs_value_noise(float2(x * 2.6 + b.w, b.w)) - 0.5;
-                    float bend = b.y * 0.6 * (1.0 - x * x) + other * (x * x * x - x) + 0.16 * kink;
-                    float slope = -1.2 * b.y * x + other * (3.0 * x * x - 1.0);
+                    // One lazy curve, one that turns the other way, and a slow unevenness.
+                    float other = sin(b.w * 7.0) * 0.45;
+                    float wave = evs_value_noise(float2(x * 1.3 + b.w, b.w)) - 0.5;
+                    float bend = b.y * 0.55 * (1.0 - x * x) + other * (x * x * x - x) + 0.22 * wave * (1.0 - x * x);
+                    float slope = -1.1 * b.y * x + other * (3.0 * x * x - 1.0);
                     float off = length(float2(max(abs(q.x) - size, 0.0), (q.y - bend * size) / sqrt(1.0 + slope * slope)));
-                    float thick = 0.0005 * (0.5 + evs_value_noise(float2(x * 4.0 + b.w, b.w))) * (1.0 - 0.6 * x * x);
-                    cover = (1.0 - smoothstep(thick, thick + soft * 1.6, off)) * 0.8;
+                    // Thinner towards the ends, and never quite even.
+                    float wide = e.x * (0.6 + 0.8 * evs_value_noise(float2(x * 2.1 + b.w * 3.0, b.w)))
+                        * sqrt(max(1.0 - x * x * x * x, 0.0));
+                    cover = evs_line(off, wide, fine);
                 } else {
+                    if (dot(d, d) > size * size * 3.2 + soft * soft * 16.0) {
+                        continue;
+                    }
                     // An outline eaten away unevenly.
                     q.x /= 1.0 + 0.7 * abs(b.y);
                     float2 n = q / size;
@@ -102,7 +123,7 @@ enum StyleShaders {
                 }
             }
             if (b.z > 0.0) {
-                c = mix(c, float3(0.96, 0.95, 0.92), cover * b.z);
+                c = mix(c, light, cover * b.z);
             } else {
                 c *= 1.0 - cover * -b.z;
             }
@@ -146,7 +167,10 @@ enum StyleShaders {
         }
         int pattern = int(u.glitchA.y + 0.5);
         float aspect = u.frameA.x;
-        float block = 1.0 / 45.0;
+        // Size makes the blocks larger or smaller, and nothing else: how far things are
+        // thrown and how much of the picture is hit stay as they are.
+        float larger = u.glitchB.w;
+        float block = larger / 45.0;
         float2 grid = float2(uv.x * aspect, uv.y) / block;
         int2 cell = int2(floor(grid));
         float columns = aspect / block;
@@ -188,7 +212,7 @@ enum StyleShaders {
 
         // Single blocks torn out around the runs.
         float3 one = evs_random3(cell, pattern + 3);
-        float cluster = evs_value_noise(float2(cell) * 0.17 + float(pattern % 97));
+        float cluster = evs_value_noise(float2(cell) * 0.17 * larger + float(pattern % 97));
         if (one.x < strength * 0.75 * smoothstep(0.68, 0.92, cluster)) {
             shift += float2(floor((one.y - 0.5) * 8.0), floor((one.z - 0.5) * 4.0)) * block;
             coarse = one.z < 0.45 ? 0.25 : coarse;
@@ -221,12 +245,14 @@ enum StyleShaders {
         float strength = u.glitchA.x;
         float time = u.glitchB.x;
         int frame = int(u.glitchB.y + 0.5);
-        float lines = 480.0;
+        // Size is the width of a line, and of everything that lies along the lines.
+        float larger = u.glitchB.w;
+        float lines = 480.0 / larger;
         float row = floor(uv.y * lines);
 
         // Lines out of step: slow waves, a little unrest, and the bend at the top.
         float wave = evs_value_noise(float2(uv.y * 7.0, time * 2.1)) - 0.5;
-        float ripple = evs_value_noise(float2(uv.y * 60.0, time * 13.0)) - 0.5;
+        float ripple = evs_value_noise(float2(uv.y * 60.0 / larger, time * 13.0)) - 0.5;
         float unrest = evs_random3(int2(int(row), 1), frame).x - 0.5;
         float dx = amount * (0.0035 * wave + 0.0016 * ripple + 0.0009 * unrest);
         dx += amount * 0.010 * exp(-uv.y * 28.0) * (evs_value_noise(float2(time * 3.0, 4.0)) - 0.3);
@@ -267,9 +293,9 @@ enum StyleShaders {
         color /= sum;
 
         // Noise lies along the lines. That in the colour is broad and blotchy.
-        float2 lie = float2(uv.x * 210.0 * u.frameA.x, row);
+        float2 lie = float2(uv.x * 210.0 * u.frameA.x / larger, row);
         float hiss = evs_soft_noise(lie * float2(1.0, 0.8), frame).x;
-        float2 blotch = evs_soft_noise(float2(uv.x * 17.0 * u.frameA.x, row * 0.16), frame + 311).xy;
+        float2 blotch = evs_soft_noise(float2(uv.x * 17.0 * u.frameA.x / larger, row * 0.16), frame + 311).xy;
         y += amount * hiss * 0.028 * (1.2 - y);
         color *= 1.0 - 0.12 * amount + amount * 0.10 * blotch.x;
         color += amount * 0.013 * blotch;
@@ -283,12 +309,12 @@ enum StyleShaders {
             if (r.x < likely) {
                 float along = uv.x - r.y * 1.15 + 0.1;
                 float tail = 0.015 + 0.10 * r.z * r.z;
-                float bits = 0.55 + 0.45 * evs_value_noise(float2(uv.x * 420.0, row + r.z * 91.0));
+                float bits = 0.55 + 0.45 * evs_value_noise(float2(uv.x * 420.0 / larger, row + r.z * 91.0));
                 lost = max(lost, step(0.0, along) * exp(-along / tail) * bits);
             }
         }
         // In the crease the heads read mostly noise: short bright and dark dashes.
-        float dash = evs_soft_noise(float2(uv.x * 95.0 * u.frameA.x + 31.0 * unrest, row * 1.0), frame + 77).x;
+        float dash = evs_soft_noise(float2(uv.x * 95.0 * u.frameA.x / larger + 31.0 * unrest, row * 1.0), frame + 77).x;
         float torn = crease * crease * smoothstep(0.1, 0.9, crease + 0.35 * evs_random3(int2(int(row), 4), frame).y);
         y = mix(y, clamp(y * 0.75 + 0.18 + dash * 0.30, 0.0, 1.0), torn * 0.75);
         y = mix(y, 0.92, lost * 0.85);

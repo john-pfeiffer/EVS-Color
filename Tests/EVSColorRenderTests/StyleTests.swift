@@ -189,7 +189,10 @@ final class StyleTests: XCTestCase {
                 for x in 0..<w where abs(out[(y * w + x) * 4] - 0.5) > 0.02 {
                     let qx = ((Double(x) + 0.5) / Double(w) - 0.5) * aspect, qy = (Double(y) + 0.5) / Double(h) - 0.5
                     let near = marks.contains { m in
-                        m.kind == .scratch ? abs(qx - m.x) < 0.02 : hypot(qx - m.x, qy - m.y) < m.size * 1.9 + 0.03
+                        // A scratch is as long as it says, and leans as much as it says.
+                        m.kind == .scratch
+                            ? abs(qx - m.x - m.angle * (qy - m.y)) < 0.02 && abs(qy - m.y) < m.size + 0.01
+                            : hypot(qx - m.x, qy - m.y) < m.size * 1.9 + 0.03
                     }
                     XCTAssertTrue(near, "something at \(x),\(y) in frame \(frame)")
                     found += 1
@@ -218,6 +221,110 @@ final class StyleTests: XCTestCase {
         XCTAssertGreaterThan(mean(plain, tape), 0.01)
         // On a photo there is something to see at once.
         XCTAssertGreaterThan(mean(plain, try render(r, px, time: nil) { $0.glitch = glitch }), 0.005)
+    }
+
+    /// A scratch shows where it should, as the light or the dark line it is, and broken in
+    /// places.
+    func testScratchesAreDrawn() throws {
+        let r = try Renderer(), px = picture { _, _ in Vec3(0.5, 0.5, 0.5) }
+        var film = FilmSettings()
+        film.dust = 100
+        film.size = 100
+        let aspect = Double(w) / Double(h)
+        var light = 0, dark = 0, rows = 0, marked = 0
+        for frame in 0..<144 {
+            let time = (Double(frame) + 0.5) / 24
+            // One that runs from top to bottom, is strong, and is well inside the picture.
+            let scratch = EffectMotion.filmMarks(film, at: time, aspect: aspect).first {
+                $0.kind == .scratch && $0.size > 0.6 && abs($0.strength) > 0.4 && abs($0.x) < aspect / 2 - 0.05
+            }
+            guard let m = scratch else { continue }
+            let out = try render(r, px, time: time) { $0.film = film }
+            var lighter = 0, darker = 0
+            for y in 0..<h {
+                let qy = (Double(y) + 0.5) / Double(h) - 0.5
+                let x = Int(((m.x + m.angle * (qy - m.y)) / aspect + 0.5) * Double(w))
+                let changes = (max(x - 1, 0)...min(x + 1, w - 1)).map { out[(y * w + $0) * 4] - 0.5 }
+                let most = changes.max { abs($0) < abs($1) } ?? 0
+                if abs(most) > 0.004 {
+                    lighter += most > 0 ? 1 : 0
+                    darker += most < 0 ? 1 : 0
+                }
+            }
+            XCTAssertGreaterThan(lighter + darker, h / 20, "frame \(frame)")
+            XCTAssertGreaterThan(m.strength > 0 ? lighter : darker, (lighter + darker) * 6 / 10, "frame \(frame)")
+            light += m.strength > 0 ? 1 : 0
+            dark += m.strength < 0 ? 1 : 0
+            rows += h
+            marked += lighter + darker
+        }
+        XCTAssertGreaterThan(light, 5)
+        XCTAssertGreaterThan(dark, 2)
+        XCTAssertLessThan(marked, rows * 95 / 100, "they are broken in places")
+    }
+
+    /// Size makes the damage finer or coarser without making it much more or less.
+    func testSizeOfGlitchFilmAndLeaks() throws {
+        let r = try Renderer(), px = detailed()
+        let plain = try render(r, px, time: nil) { _ in }
+        for style in GlitchStyle.allCases {
+            var pictures: [[Float]] = []
+            for size in [0.0, 50, 100] {
+                pictures.append(try render(r, px, time: nil) {
+                    $0.glitch.amount = 70
+                    $0.glitch.style = style
+                    $0.glitch.size = size
+                })
+            }
+            let usual = mean(plain, pictures[1])
+            XCTAssertGreaterThan(mean(pictures[0], pictures[1]), 0.002, "\(style) fine")
+            XCTAssertGreaterThan(mean(pictures[2], pictures[1]), 0.002, "\(style) coarse")
+            for picture in pictures {
+                XCTAssertGreaterThan(mean(plain, picture), usual * 0.25, "\(style): about as much of it at any size")
+                XCTAssertLessThan(mean(plain, picture), usual * 4, "\(style)")
+            }
+        }
+        // The default is what a grade saved before there was a Size looks like.
+        let before = try render(r, px, time: nil) { $0.glitch.amount = 70 }
+        let same = try render(r, px, time: nil) {
+            $0.glitch.amount = 70
+            $0.glitch.size = 50
+        }
+        XCTAssertEqual(worst(before, same), 0)
+
+        // Larger dust covers more of the picture.
+        let grey = picture { _, _ in Vec3(0.5, 0.5, 0.5) }
+        func covered(_ size: Double) throws -> Int {
+            var count = 0
+            for frame in 0..<8 {
+                let out = try render(r, grey, time: (Double(frame) + 0.5) / 24) {
+                    $0.film.dust = 100
+                    $0.film.size = size
+                }
+                count += stride(from: 0, to: out.count, by: 4).filter { abs(out[$0] - 0.5) > 0.02 }.count
+            }
+            return count
+        }
+        let small = try covered(0), usual = try covered(50), large = try covered(100)
+        XCTAssertGreaterThan(usual, small)
+        XCTAssertGreaterThan(large, usual * 2)
+
+        // And larger leaks light more of it.
+        let dim = picture { _, _ in Vec3(0.2, 0.2, 0.2) }
+        func lit(_ size: Double) throws -> Float {
+            var sum: Float = 0
+            for time in [0.5, 2, 4, 7, 11] {
+                let out = try render(r, dim, time: time) {
+                    $0.leaks.amount = 60
+                    $0.leaks.size = size
+                }
+                sum += stride(from: 0, to: out.count, by: 4).reduce(0) { $0 + out[$1] } / Float(w * h)
+            }
+            return sum / 5
+        }
+        let little = try lit(0), some = try lit(50), much = try lit(100)
+        XCTAssertGreaterThan(some, little)
+        XCTAssertGreaterThan(much, some + 0.005)
     }
 
     /// At another size on screen the same thing happens in the same place.

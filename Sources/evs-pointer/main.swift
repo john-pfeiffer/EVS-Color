@@ -5,8 +5,10 @@ import Foundation
 // script. Positions are screen points measured from the top-left of the main display.
 //
 //   evs-pointer move X Y
-//   evs-pointer click X Y
+//   evs-pointer click X Y [command|shift]   with that key held
 //   evs-pointer doubleclick X Y
+//   evs-pointer rightclick X Y
+//   evs-pointer scroll X Y POINTS   down the page under X Y; up when negative
 //   evs-pointer down X Y            press and hold the left button
 //   evs-pointer dragto X Y          move with the button held
 //   evs-pointer up X Y              release
@@ -33,11 +35,14 @@ func point(_ index: Int) -> CGPoint {
 
 let source = CGEventSource(stateID: .hidSystemState)
 
-func post(_ type: CGEventType, at position: CGPoint, clicks: Int64 = 1) {
-    guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: position, mouseButton: .left) else {
+func post(_ type: CGEventType, at position: CGPoint, clicks: Int64 = 1, button: CGMouseButton = .left, flags: CGEventFlags = []) {
+    guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: position, mouseButton: button) else {
         fail("evs-pointer: could not create an event")
     }
     event.setIntegerValueField(.mouseEventClickState, value: clicks)
+    if !flags.isEmpty {
+        event.flags = flags
+    }
     event.post(tap: .cghidEventTap)
     usleep(12_000)
 }
@@ -57,16 +62,26 @@ func glide(to target: CGPoint, type: CGEventType) {
     }
 }
 
-func click(at position: CGPoint, count: Int64) {
+func click(at position: CGPoint, count: Int64, flags: CGEventFlags = []) {
     glide(to: position, type: .mouseMoved)
     for index in 1...count {
-        post(.leftMouseDown, at: position, clicks: index)
-        post(.leftMouseUp, at: position, clicks: index)
+        post(.leftMouseDown, at: position, clicks: index, flags: flags)
+        post(.leftMouseUp, at: position, clicks: index, flags: flags)
+    }
+}
+
+/// The key named after a position, if any.
+func heldKey(_ index: Int) -> CGEventFlags {
+    guard arguments.indices.contains(index) else { return [] }
+    switch arguments[index] {
+    case "command": return .maskCommand
+    case "shift": return .maskShift
+    default: fail("evs-pointer: unknown key \(arguments[index])")
     }
 }
 
 guard let command = arguments.first else {
-    fail("usage: evs-pointer move|click|doubleclick|down|dragto|up|drag|check …")
+    fail("usage: evs-pointer move|click|doubleclick|rightclick|scroll|down|dragto|up|drag|check …")
 }
 
 switch command {
@@ -75,9 +90,26 @@ case "check":
 case "move":
     glide(to: point(1), type: .mouseMoved)
 case "click":
-    click(at: point(1), count: 1)
+    click(at: point(1), count: 1, flags: heldKey(3))
 case "doubleclick":
     click(at: point(1), count: 2)
+case "rightclick":
+    let position = point(1)
+    glide(to: position, type: .mouseMoved)
+    post(.rightMouseDown, at: position, button: .right)
+    post(.rightMouseUp, at: position, button: .right)
+case "scroll":
+    glide(to: point(1), type: .mouseMoved)
+    // In a few steps, as a wheel or a trackpad would send it.
+    let total = Int(number(3)), steps = max(1, abs(total) / 40)
+    for step in 1...steps {
+        let part = total * step / steps - total * (step - 1) / steps
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: Int32(-part), wheel2: 0, wheel3: 0) else {
+            fail("evs-pointer: could not create an event")
+        }
+        event.post(tap: .cghidEventTap)
+        usleep(12_000)
+    }
 case "down":
     let position = point(1)
     glide(to: position, type: .mouseMoved)

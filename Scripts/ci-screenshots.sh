@@ -103,6 +103,13 @@ json.dump(grades, open(os.path.join(support, "grades.json"), "w"))
 PY
 }
 
+# Chooses an item of the Grade menu by its name.
+grade_menu() {
+  osascript -e "tell application \"System Events\" to tell (first process whose name is \"EVSColor\") to click menu item \"$1\" of menu 1 of menu bar item \"Grade\" of menu bar 1" > /dev/null \
+    || echo "note: no menu item '$1'"
+  sleep "${2:-2}"
+}
+
 # Prints one value from the saved grades, e.g. `saved PHOTO basic exposure`.
 saved() {
   python3 - "$SUPPORT" "$SAMPLES" "$LONG_NAME" "$@" <<'PY'
@@ -217,6 +224,8 @@ pointer() {
     args+=("$(( $1 + WIN_X ))" "$(( $2 + WIN_Y ))")
     shift 2
   done
+  # What is left over is not a position: a key to hold, or how far to scroll.
+  args+=("$@")
   "$POINTER" "$command" "${args[@]}" || echo "note: pointer $command failed"
   sleep "${POINTER_PAUSE:-1}"
 }
@@ -293,6 +302,20 @@ capture 4e-slider-after
 quit_app
 echo "::notice title=Slider drag with a real mouse::exposure $BEFORE -> $(saved PHOTO basic exposure) (expected about 1.69)"
 
+# The colour mixer sits further down the Grade page. The picture as it is, then with its
+# orange turned towards yellow and its blue made darker.
+INSPECTOR_X=$(( CUR_W - 170 ))
+seed photo '{}'
+launch -inspectorTab grade
+pointer scroll "$INSPECTOR_X" 500 330
+capture 4f-mixer-before
+quit_app
+seed photo '{"PHOTO": {"mixer": {"orange": {"hue": 80, "saturation": 30}, "blue": {"hue": -40, "brightness": -50}}}}'
+launch -inspectorTab grade
+pointer scroll "$INSPECTOR_X" 500 330
+capture 4g-mixer-orange-and-blue
+quit_app
+
 seed photo "$PHOTO_GRADE"
 launch -inspectorTab effects
 capture 5-photo-effects
@@ -357,6 +380,40 @@ seed photo '{"PHOTO": {"glitch": {"amount": 60, "style": "tape"}, "film": {"dust
 launch -inspectorTab effects
 capture 5l-tape-and-old-film-on-a-photo
 quit_app
+# Old film's dust by itself: on a photo, then at three moments of a clip, where its
+# scratches come and go, then fine and coarse.
+seed photo '{"PHOTO": {"film": {"dust": 80, "flicker": 0, "wobble": 0}}}'
+launch -inspectorTab effects
+capture 5n-old-film-dust
+quit_app
+seed movie '{"MOVIE": {"input": {"profile": 1}, "film": {"dust": 100, "flicker": 0, "wobble": 0}}}'
+launch -inspectorTab effects
+pointer scroll $(( CUR_W - 170 )) 500 420
+capture 5o-old-film-on-a-clip
+press "$KEY_RIGHT" 1
+capture 5o2-one-frame-on
+press "$KEY_RIGHT" 1
+capture 5o3-two-frames-on
+pointer click $(( (180 + LEFT_W - 84) / 2 )) $(( CUR_H - 122 ))
+sleep 2
+capture 5o4-in-the-middle
+quit_app
+for size in 0 100; do
+  seed photo '{"PHOTO": {"film": {"dust": 80, "flicker": 0, "wobble": 0, "size": '"$size"'}}}'
+  launch -inspectorTab effects
+  capture "5p-old-film-size-$size"
+  quit_app
+  seed movie '{"MOVIE": {"input": {"profile": 1}, "glitch": {"amount": 60, "frequency": 100, "variation": 7, "size": '"$size"'}}}'
+  launch -inspectorTab effects
+  pointer click $(( (180 + LEFT_W - 84) / 2 )) $(( CUR_H - 122 ))
+  sleep 2
+  capture "5q-glitch-size-$size"
+  quit_app
+  seed photo '{"PHOTO": {"glitch": {"amount": 60, "style": "tape", "size": '"$size"'}, "leaks": {"amount": 60, "size": '"$size"'}}}'
+  launch -inspectorTab effects
+  capture "5r-tape-and-leaks-size-$size"
+  quit_app
+done
 # With a mask selected the camera rests, so the picture is as it would be without a shake.
 seed movie '{"MOVIE": {"input": {"profile": 1}, "shake": {"amount": 100},
   "masks": [{"id": "'"$MASK_ID"'", "name": "Radial 1", "shape": "radial", "centerX": 0.6, "centerY": 0.3, "radiusX": 0.2, "radiusY": 0.25, "exposure": -1}]},
@@ -512,7 +569,7 @@ echo "::notice title=Keyboard alone::after Tab and right arrow at 40 stops, Ligh
 # stop is reached again after the inspector has scrolled.
 seed photo "$PHOTO_GRADE"
 launch -inspectorTab grade
-for i in $(seq 1 88); do
+for i in $(seq 1 110); do
   press "$KEY_TAB" 0.25
   capture_small "k-order-$(printf %02d "$i")"
 done
@@ -521,10 +578,10 @@ quit_app
 # And backwards: down to the bottom of the inspector, then Shift-Tab out of it again.
 seed photo "$PHOTO_GRADE"
 launch -inspectorTab grade
-for i in $(seq 1 32); do
+for i in $(seq 1 43); do
   press "$KEY_TAB" 0.2
 done
-for i in $(seq 1 34); do
+for i in $(seq 1 45); do
   press "$KEY_BACKTAB" 0.25
   capture_small "k-back-$(printf %02d "$i")"
 done
@@ -634,6 +691,54 @@ sleep 1
 echo "::notice title=On the press::with the button still down on the first thumbnail: $PRESSED (expected sample-flog.mov, 3 files); after its neighbour's remove button: $(session_now) (expected sample-flog.mov, 2 files)"
 capture p5-after-remove
 quit_app
+
+# ---- A grade copied from one file onto others. The third file has a grade, an effect and
+# a mask. Its thumbnail's menu copies them; the first two files are then selected
+# together and everything is pasted onto both.
+SOURCE_GRADE='{"LONG": {"basic": {"exposure": 0.7, "saturation": 40}, "mixer": {"orange": {"hue": 50}}, "glow": {"amount": 60},
+  "masks": [{"name": "Radial 1", "shape": "radial", "centerX": 0.3, "centerY": 0.4, "radiusX": 0.2, "radiusY": 0.2, "exposure": -1.5}]},
+  "MOVIE": {"input": {"profile": 1}}}'
+pasted() {
+  echo "exposure $(saved "$1" basic exposure), orange $(saved "$1" mixer orange hue), glow $(saved "$1" glow amount), $(saved "$1" masks | grep -o "'name'" | wc -l | tr -d ' ') masks, profile $(saved "$1" input profile)"
+}
+seed long "$SOURCE_GRADE"
+launch -inspectorTab grade
+THUMB_Y=$(( CUR_H - 57 ))
+pointer rightclick 280 "$THUMB_Y"
+capture c1-thumbnail-menu
+press "$KEY_DOWN" 0.5
+press "$KEY_RETURN" 1
+pointer click 64 "$THUMB_Y"
+pointer click 172 "$THUMB_Y" command
+capture c2-two-files-selected
+osascript -e 'tell application "System Events" to tell (first process whose name is "EVSColor") to click menu bar item "Grade" of menu bar 1' > /dev/null
+sleep 1
+capture c3-grade-menu
+press "$KEY_ESCAPE" 1
+press 'tell application "System Events" to keystroke "v" using {command down, shift down}' 2
+capture c4-pasted-onto-both
+quit_app
+PASTED_ALL="the clip: $(pasted MOVIE); the photo: $(pasted PHOTO)"
+# Only the effects, onto the one file that is selected, which is the photo; the toast's
+# Undo is not there for a paste that the Edit menu's Undo takes back.
+seed long "$SOURCE_GRADE"
+launch -inspectorTab effects
+grade_menu "Copy Grade" 1
+pointer click 172 "$THUMB_Y"
+grade_menu "Paste Effects Only"
+capture c5-effects-only
+quit_app
+PASTED_EFFECTS="$(pasted PHOTO)"
+# And only the masks, onto all three.
+seed long "$SOURCE_GRADE"
+launch -inspectorTab masks
+grade_menu "Copy Grade" 1
+grade_menu "Select All Files" 1
+grade_menu "Paste Masks Only onto 3 Files" 3
+capture c6-masks-onto-all
+quit_app
+PASTED_MASKS="$(pasted PHOTO)"
+echo "::notice title=Copy and paste between files::all onto two: $PASTED_ALL (expected exposure 0.7, orange 50, glow 60 and 1 mask on both, and the clip still with profile 1)%0Aeffects only: $PASTED_EFFECTS (expected exposure 0, orange 0, glow 60, 0 masks)%0Amasks only onto three: $PASTED_MASKS (expected exposure 0, orange 0, glow 0, 1 mask)"
 
 # ---- Focus mode: full screen shows the picture alone, and the panels come in from the
 # right and bottom edges of the screen. In full screen the window starts at the screen's
