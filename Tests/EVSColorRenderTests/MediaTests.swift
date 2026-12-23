@@ -197,6 +197,41 @@ final class MediaTests: XCTestCase {
         XCTAssertGreaterThan(lastProgress, 0)
     }
 
+    /// The bars of the test clip must end up in the exported file where the lens map says.
+    func testLensCorrectionIsExported() async throws {
+        _ = try makeRenderer()
+        let sourceURL = try makeTestMovie()
+        defer { try? FileManager.default.removeItem(at: sourceURL) }
+        var settings = GradeSettings()
+        settings.lens = LensSettings(mode: .wide)
+        // Zoomed in, so the bars move by far more than the width of their edges.
+        settings.lens.zoom = 60
+        let map = try XCTUnwrap(LensMap(settings.lens, aspect: 320.0 / 180))
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("evs-lens-\(UUID().uuidString).mov")
+        defer { try? FileManager.default.removeItem(at: out) }
+        var options = VideoExportOptions()
+        options.codec = .proRes422HQ
+        try await VideoExporter().export(
+            source: sourceURL, destination: out, settings: settings, techLUT: nil, lookLUT: nil,
+            options: options, progress: { _ in })
+        let movie = try await decodeMovie(out)
+        XCTAssertEqual(movie.width, 320)
+        XCTAssertEqual(movie.height, 180)
+        var moved = 0
+        for y in [6, 90, 173] {
+            for x in 0..<320 {
+                let position = map.source(at: Vec2((Float(x) + 0.5) / 320, (Float(y) + 0.5) / 180)).x * 4
+                // Next to a change of bar the two run together.
+                guard abs(position - position.rounded()) > 0.1 || position.rounded() == 0 || position.rounded() == 4 else { continue }
+                let bar = min(Int(position), 3)
+                assertColor(pixel(movie.firstFrame, 320, x, y), saturate3(expectedRGB(forBar: testBars[bar])),
+                            accuracy: 0.05, "bar \(bar) at (\(x), \(y))")
+                if bar != min(x / 80, 3) { moved += 1 }
+            }
+        }
+        XCTAssertGreaterThan(moved, 0, "the bars should not be where they were recorded")
+    }
+
     func testRotatedVideoIsExportedUpright() async throws {
         _ = try makeRenderer()
         // A clip flagged as needing a quarter turn clockwise, as a camera held vertically writes.

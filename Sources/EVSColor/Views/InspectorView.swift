@@ -49,6 +49,7 @@ private struct GradePage: View {
     var body: some View {
         VStack(spacing: 0) {
             InputSection()
+            LensSection()
             LightSection()
             ColorSection()
             WheelsSection()
@@ -146,6 +147,46 @@ private struct InputSection: View {
                     .foregroundStyle(Theme.Palette.textQuiet)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .padding(.top, Theme.Space.x1)
+            }
+        }
+    }
+}
+
+private struct LensSection: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
+
+    var body: some View {
+        let lens = model.grade.lens
+        let start = model.selectedItem?.defaultLens ?? LensSettings()
+        let usual = LensSettings(mode: lens.mode)
+        InspectorSection("Lens", isModified: lens != start, onReset: {
+            model.change { $0.lens = start }
+        }) {
+            LabeledRow("Straighten") {
+                EVSDropdown(title: lens.mode.displayName, label: "Straighten") {
+                    LensMode.allCases.map { mode in
+                        EVSMenuItem.action(mode.displayName, selected: mode == lens.mode) {
+                            // Each lens has its own framing to start from. Choosing the
+                            // one already in use changes nothing.
+                            if mode != model.grade.lens.mode {
+                                model.change { $0.lens = LensSettings(mode: mode) }
+                            }
+                        }
+                    }
+                }
+            }
+            Group {
+                GradeSlider(title: "Amount", value: model.binding(\.lens.amount), range: 0...100, defaultValue: usual.amount)
+                GradeSlider(title: "Zoom", value: model.binding(\.lens.zoom), range: 0...100, defaultValue: usual.zoom)
+            }
+            .disabled(lens.mode == .off)
+            if let recorded = model.selectedItem?.recordedLens {
+                Text(recorded == .linear ? "Shot in Linear, already straight" : "Shot in \(recorded.displayName)")
+                    .font(Theme.Typography.small)
+                    .foregroundStyle(Theme.Palette.textQuiet)
+                    .lineLimit(1)
                     .padding(.top, Theme.Space.x1)
             }
         }

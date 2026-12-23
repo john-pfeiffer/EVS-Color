@@ -1,9 +1,10 @@
 # EVS Color
 
 A small, fast colour grading app for the Mac. It opens photos and video, converts
-log footage (Fujifilm F-Log, GoPro GP-Log) to a normal picture, and gives you a short
-list of controls, LUTs, a few effects and simple masks. Everything is drawn on the GPU,
-so a slider moves the picture on the next screen refresh.
+log footage (Fujifilm F-Log, GoPro GP-Log) to a normal picture, straightens GoPro
+wide-angle video, and gives you a short list of controls, LUTs, a few effects and simple
+masks. Everything is drawn on the GPU, so a slider moves the picture on the next screen
+refresh.
 
 ![An F-Log clip converted and graded](Docs/screenshot-video.png)
 
@@ -39,22 +40,26 @@ The window has the picture on the left and the controls on the right, in three t
    one or a LUT of your choice, for example Fujifilm's official F-Log LUT. The app
    remembers the input settings per camera, so the next clip from the same camera
    opens the same way.
-3. **Light and Colour.** Exposure, temperature and tint work on the linear sensor
+3. **Lens.** Takes the bend out of GoPro Wide, SuperView and HyperView, so the horizon
+   and other straight lines are straight. A new GoPro clip that says it was shot in one
+   of these opens straightened; for anything else, choose the lens yourself. More on
+   this [below](#straightening-gopro-footage).
+4. **Light and Colour.** Exposure, temperature and tint work on the linear sensor
    values before the conversion, which is why they behave like the camera's own
    controls. The rest (contrast, highlights, shadows, whites, blacks, saturation,
    vibrance, colour wheels) shape the converted picture.
-4. **Look.** Add a creative `.cube` LUT and set how strongly it applies.
-5. **Effects.** Glow, blur vignette, vignette and grain, on the Effects tab.
-6. **Masks.** On the Masks tab, add a radial, linear-gradient or brightness-range
+5. **Look.** Add a creative `.cube` LUT and set how strongly it applies.
+6. **Effects.** Glow, blur vignette, vignette and grain, on the Effects tab.
+7. **Masks.** On the Masks tab, add a radial, linear-gradient or brightness-range
    mask, drag its handles in the viewer, and give it its own exposure, contrast,
    saturation, temperature and tint. Up to eight per file. The mask's outline shows
    only while this tab is open.
 
    ![A radial mask with its handles](Docs/screenshot-masks.png)
 
-7. **Presets.** The Presets menu in the top bar saves the current look and applies a
-   saved one to another file. Input settings are not part of a preset.
-8. **Export** with ⌘E. Video is written as HEVC 10-bit, H.264 or ProRes 422 HQ with
+8. **Presets.** The Presets menu in the top bar saves the current look and applies a
+   saved one to another file. Input and lens settings are not part of a preset.
+9. **Export** with ⌘E. Video is written as HEVC 10-bit, H.264 or ProRes 422 HQ with
    the original audio; photos as JPEG, HEIC, 16-bit TIFF or PNG. A `.mov` keeps the
    camera's audio untouched. An `.mp4` cannot hold the X-T4's uncompressed audio, so
    there it is converted to AAC. When the export finishes, a notice over the picture
@@ -94,7 +99,7 @@ LUTs you import are copied into the app's library and stay available. Dropping a
 | Shift-drag a slider | Fine adjustment |
 | Tab, then arrow keys | With *Keyboard navigation* on in System Settings: Tab moves between controls, and the arrow keys change the slider or colour wheel that has focus (Shift for bigger steps) |
 | ⌘Z / ⇧⌘Z | Undo / redo |
-| ⇧⌘C / ⇧⌘V | Copy / paste a grade (the input section stays with the file) |
+| ⇧⌘C / ⇧⌘V | Copy / paste a grade (the input and lens sections stay with the file) |
 | ⇧⌘R | Reset the grade |
 
 ## What to know about the colour
@@ -107,6 +112,25 @@ LUTs you import are copied into the app's library and stay available. Dropping a
 - The built-in conversion is this app's own tone curve. It is meant to look good,
   not to imitate any manufacturer's LUT.
 - Video is shown and exported as Rec.709, so what you see matches QuickTime Player.
+
+## Straightening GoPro footage
+
+- **Amount** is how much of the bend is taken out. 100 is right for the full Wide,
+  SuperView or HyperView picture. Strong stabilisation crops the picture and with it some
+  of the bend, so if straight lines now curve the other way, lower it a little.
+- **Zoom** at 0 is the widest picture that leaves no empty edges. Wide starts there;
+  SuperView and HyperView start zoomed in, because a straightened picture that wide looks
+  stretched. All three open at about 100° across.
+- **What it costs.** Keeping lines straight stretches the sides of the picture, so they
+  are softer than the middle, and Wide loses about 15% of its width. The exported file
+  keeps the size of the original.
+- **Which clips open straightened.** The camera notes the field of view in its video
+  files, and the app reads it. Clips shot in Linear are straight already and are left
+  alone. So are photos, clips whose note was lost in another program, and clips graded
+  before this was added; choose the lens by hand for those.
+- The lens model is the same for every GoPro and is made for the built-in lens, not for
+  the Max Lens Mod.
+- Masks are placed on the straightened picture, so set the lens before drawing them.
 
 ## The interface
 
@@ -137,11 +161,11 @@ One Swift package, no Xcode project:
 
 | Target | What it is |
 | --- | --- |
-| `EVSColorCore` | The grade model, `.cube` parser, log curves, colour maths and a CPU reference of the whole pipeline. Pure Swift; builds and tests on Linux. |
+| `EVSColorCore` | The grade model, `.cube` parser, log curves, colour maths, the lens model and a CPU reference of the whole pipeline. Pure Swift; builds and tests on Linux. |
 | `EVSColorRender` | Metal renderer and shaders (compiled at run time from Swift strings), video frame textures, photo loading, photo and video export. |
 | `EVSColor` | The SwiftUI app. `DesignSystem/` holds the tokens (`Theme.swift`) and every control. |
 | `evs-ref` | A command-line tool that grades a PPM image through the CPU reference. |
-| `evs-sample` | Writes a sample photo and a short F-Log clip with audio, for trying the app without camera files. |
+| `evs-sample` | Writes a sample photo, a short F-Log clip with audio and a chart of lines bent by a wide lens, for trying the app without camera files. |
 | `evs-pointer` | Sends real mouse moves, clicks and drags, so the GitHub build can exercise the interface. |
 
 ```bash

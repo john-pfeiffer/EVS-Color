@@ -15,6 +15,9 @@ import UniformTypeIdentifiers
 // (the same scene encoded as 10-bit Fujifilm F-Log in F-Gamut, with a sine tone as
 // audio). The scene has a very bright sun, a colour chart and a grey ramp, so the
 // conversion, highlight roll-off, glow and masks all have something to work on.
+//
+// It also writes `sample-wide.png`: a wall of straight lines as a GoPro in Wide would
+// photograph it, to judge the lens correction by.
 
 struct Scene {
     let width: Int
@@ -79,22 +82,65 @@ func srgbEncode(_ x: Float) -> Float {
 }
 
 func writePhoto(_ scene: Scene, to url: URL) throws {
-    var bytes = [UInt8](repeating: 255, count: scene.width * scene.height * 4)
-    for y in 0..<scene.height {
-        for x in 0..<scene.width {
-            let c = scene.color(x: x, y: y, sunX: 0.72)
-            // A plain exposure for a display picture; the sun simply clips.
-            let i = (y * scene.width + x) * 4
-            bytes[i] = UInt8(srgbEncode(c.x * 1.6) * 255 + 0.5)
-            bytes[i + 1] = UInt8(srgbEncode(c.y * 1.6) * 255 + 0.5)
-            bytes[i + 2] = UInt8(srgbEncode(c.z * 1.6) * 255 + 0.5)
+    // A plain exposure for a display picture; the sun simply clips.
+    try writePicture(width: scene.width, height: scene.height, to: url) { x, y in
+        scene.color(x: x, y: y, sunX: 0.72) * 1.6
+    }
+}
+
+/// A wall of evenly spaced straight lines, seen square on through GoPro's Wide lens: a
+/// point at an angle θ from the axis lands at a radius of θ + 0.052 θ³, and the middle of
+/// the frame's side edge is at 59°.
+func writeWideChart(width: Int, height: Int, to url: URL) throws {
+    let half = 59 * Double.pi / 180
+    let edge = half + 0.052 * half * half * half
+    func wall(_ px: Double, _ py: Double) -> Vec3 {
+        // Position in half-widths from the centre, then the angle that lands there.
+        let x = px / Double(width) * 2 - 1
+        let y = (py - Double(height) / 2) / Double(width) * 2
+        let r = (x * x + y * y).squareRoot()
+        var angle = r * edge
+        for _ in 0..<8 {
+            angle -= (angle + 0.052 * angle * angle * angle - r * edge) / (1 + 0.156 * angle * angle)
+        }
+        let scale = r > 0 ? tan(angle) / r : edge
+        let wx = x * scale, wy = y * scale
+        // Lines a quarter of the distance to the wall apart, every fourth one heavier.
+        func line(_ v: Double) -> Bool {
+            let nearest = (v / 0.25).rounded()
+            return abs(v - nearest * 0.25) < (nearest.truncatingRemainder(dividingBy: 4) == 0 ? 0.014 : 0.006)
+        }
+        if line(wx) || line(wy) { return Vec3(0.02, 0.025, 0.03) }
+        let checker = (Int((wx / 0.25).rounded(.down)) + Int((wy / 0.25).rounded(.down))) % 2 == 0
+        return checker ? Vec3(0.62, 0.6, 0.56) : Vec3(0.42, 0.47, 0.52)
+    }
+    try writePicture(width: width, height: height, to: url) { x, y in
+        // Four samples a pixel, so the lines have smooth edges.
+        var sum = Vec3(repeating: 0)
+        for (dx, dy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+            sum += wall(Double(x) + dx, Double(y) + dy)
+        }
+        return sum * 0.25
+    }
+}
+
+/// Writes a PNG from linear colours.
+func writePicture(width: Int, height: Int, to url: URL, color: (Int, Int) -> Vec3) throws {
+    var bytes = [UInt8](repeating: 255, count: width * height * 4)
+    for y in 0..<height {
+        for x in 0..<width {
+            let c = color(x, y)
+            let i = (y * width + x) * 4
+            bytes[i] = UInt8(srgbEncode(c.x) * 255 + 0.5)
+            bytes[i + 1] = UInt8(srgbEncode(c.y) * 255 + 0.5)
+            bytes[i + 2] = UInt8(srgbEncode(c.z) * 255 + 0.5)
         }
     }
     guard let provider = CGDataProvider(data: Data(bytes) as CFData),
           let space = CGColorSpace(name: CGColorSpace.sRGB),
           let image = CGImage(
-              width: scene.width, height: scene.height, bitsPerComponent: 8, bitsPerPixel: 32,
-              bytesPerRow: scene.width * 4, space: space,
+              width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+              bytesPerRow: width * 4, space: space,
               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
               provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
           let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
@@ -284,10 +330,13 @@ do {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let photo = folder.appendingPathComponent("sample-photo.png")
     let movie = folder.appendingPathComponent("sample-flog.mov")
+    let chart = folder.appendingPathComponent("sample-wide.png")
     try writePhoto(Scene(width: 1500, height: 1000), to: photo)
+    try writeWideChart(width: 1600, height: 900, to: chart)
     try writeMovie(Scene(width: 1280, height: 720), frames: 72, fps: 24, to: movie)
     print(photo.path)
     print(movie.path)
+    print(chart.path)
 } catch {
     FileHandle.standardError.write(Data("evs-sample: \(error.localizedDescription)\n".utf8))
     exit(1)

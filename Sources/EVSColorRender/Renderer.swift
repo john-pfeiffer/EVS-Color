@@ -126,6 +126,10 @@ public final class Renderer {
     private var lookTexture: MTLTexture?
     private var lookInfo: LUTInfo?
 
+    /// The lens table and what it was worked out for.
+    private var lensTexture: MTLTexture?
+    private var lensKey: (settings: LensSettings, aspect: Double)?
+
     private var smallTexture: MTLTexture?
     private var brightTexture: MTLTexture?
     private var smallLevels: [MTLTexture] = []
@@ -211,6 +215,30 @@ public final class Renderer {
                         withBytes: raw.baseAddress!, bytesPerRow: n * 16, bytesPerImage: n * n * 16)
         }
         return tex
+    }
+
+    // MARK: - Lens
+
+    /// The table for straightening the lens, or nil when there is nothing to straighten.
+    /// It takes well under a millisecond to work out, and only when the lens settings or
+    /// the shape of the frame have changed.
+    private func lensTable(for settings: LensSettings, source: FrameSource) throws -> MTLTexture? {
+        guard settings.mode != .off else { return nil }
+        let aspect = Double(source.storedWidth) / Double(max(source.storedHeight, 1))
+        if let lensKey, lensKey.settings == settings, lensKey.aspect == aspect { return lensTexture }
+        guard let map = LensMap(settings, aspect: aspect) else { return nil }
+        let n = LensMap.size
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: n, height: n, mipmapped: false)
+        d.usage = .shaderRead
+        // A new texture each time: frames still being drawn go on using the old one.
+        guard let table = device.makeTexture(descriptor: d) else { throw RendererError.resource("lens table") }
+        map.points.withUnsafeBytes { raw in
+            table.replace(region: MTLRegionMake2D(0, 0, n, n), mipmapLevel: 0,
+                          withBytes: raw.baseAddress!, bytesPerRow: n * MemoryLayout<Vec2>.stride)
+        }
+        lensTexture = table
+        lensKey = (settings, aspect)
+        return table
     }
 
     // MARK: - Pipelines and passes
@@ -375,7 +403,10 @@ public final class Renderer {
     public func encode(commandBuffer cb: MTLCommandBuffer, source: FrameSource, options: FrameOptions,
                        view: ViewTransform, target: MTLTexture) throws {
         let fx = Renderer.effectsSize(displayWidth: source.displayWidth, displayHeight: source.displayHeight)
-        let u = uniforms(for: source, options: options, view: view, effectsSize: fx)
+        var u = uniforms(for: source, options: options, view: view, effectsSize: fx)
+        let lens = try lensTable(for: options.settings.lens, source: source)
+        u[.lensA] = Vec4(lens != nil ? 1 : 0, Float(LensMap.size), 0, 0)
+        let lensTable = lens ?? dummy2D
 
         let texA: MTLTexture, texB: MTLTexture
         switch source.pixels {
@@ -412,7 +443,7 @@ public final class Renderer {
             sFrame.w = -1
             su[.frameA] = sFrame
             try runPass(cb, target: smallLevels[0], fragment: "evs_main_fragment", uniforms: su,
-                        textures: [texA, texB, tech, look, dummy2D, dummy2D])
+                        textures: [texA, texB, tech, look, dummy2D, dummy2D, lensTable])
             try buildPyramid(cb, views: smallLevels)
 
             if glowOn {
@@ -433,7 +464,8 @@ public final class Renderer {
         try runPass(cb, target: target, fragment: "evs_main_fragment", uniforms: u,
                     textures: [texA, texB, tech, look,
                                blurOn ? smallTexture : dummy2D,
-                               glowOn ? glowTexture : dummy2D])
+                               glowOn ? glowTexture : dummy2D,
+                               lensTable])
     }
 
     /// Converts a rendered R′G′B′ texture into the two planes of a Y′CbCr pixel buffer.

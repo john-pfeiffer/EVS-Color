@@ -297,6 +297,28 @@ enum Shaders {
         return uv;
     }
 
+    // Where a point of the straightened picture was recorded, both in stored-frame uv: the
+    // twin of `LensMap.source`. The table holds one quadrant of the picture, and is read
+    // by hand because a sampler's own weights are too coarse for positions. The footprint
+    // is scaled by how much the lens squeezes or spreads the picture here.
+    static float2 evs_lens(texture2d<float> table, float size, float2 uv, thread float2 &footprint) {
+        float n = size - 1.0;
+        float2 d = uv - 0.5;
+        float2 p = min(abs(d) * 2.0, float2(1.0)) * n;
+        float2 base = min(floor(p), float2(n - 1.0));
+        float2 f = p - base;
+        uint2 i = uint2(base);
+        float2 c00 = table.read(i).rg;
+        float2 c10 = table.read(i + uint2(1, 0)).rg;
+        float2 c01 = table.read(i + uint2(0, 1)).rg;
+        float2 c11 = table.read(i + uint2(1, 1)).rg;
+        float2 across = mix(c10 - c00, c11 - c01, f.y);
+        float2 down = mix(c01 - c00, c11 - c10, f.x);
+        footprint = 2.0 * n * (abs(across) * footprint.x + abs(down) * footprint.y);
+        float2 o = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+        return 0.5 + select(o, -o, d < float2(0.0));
+    }
+
     static float3 evs_source_tap(texture2d<float> texA, texture2d<float> texB, sampler s,
                                  float2 uv, float lod, constant Uniforms &u) {
         if (u.frameA.z > 0.5) {
@@ -312,14 +334,16 @@ enum Shaders {
 
     // footprint: how much stored-frame uv one output pixel covers. When the picture is
     // being shrunk, four taps (plus mip levels where the texture has them) stand in for
-    // a proper area filter so fine detail does not shimmer.
+    // a proper area filter so fine detail does not shimmer. A straightened picture is
+    // shrunk by different amounts across the frame; there the taps move apart gradually,
+    // so no line shows where they begin.
     static float3 evs_source(texture2d<float> texA, texture2d<float> texB, sampler s,
-                             float2 uv, float2 footprint, constant Uniforms &u) {
+                             float2 uv, float2 footprint, bool straightened, constant Uniforms &u) {
         float2 texels = footprint * u.imageSize.xy;
         float m = max(texels.x, texels.y);
         if (m > 1.25) {
             float lod = max(log2(m) - 1.0, 0.0);
-            float2 o = footprint * 0.25;
+            float2 o = footprint * (straightened ? 0.25 * saturate((m - 1.25) * 4.0) : 0.25);
             float3 sum = evs_source_tap(texA, texB, s, uv + float2(-o.x, -o.y), lod, u);
             sum += evs_source_tap(texA, texB, s, uv + float2(o.x, -o.y), lod, u);
             sum += evs_source_tap(texA, texB, s, uv + float2(-o.x, o.y), lod, u);
@@ -395,6 +419,7 @@ enum Shaders {
                                       texture3d<float> lookLUT [[texture(3)]],
                                       texture2d<float> smallTex [[texture(4)]],
                                       texture2d<float> glowTex [[texture(5)]],
+                                      texture2d<float> lensTable [[texture(6)]],
                                       sampler lin [[sampler(0)]]) {
         float2 uv = in.pos.xy * u.viewA.xy + u.viewA.zw;
         float bg = u.outA.x;
@@ -408,7 +433,13 @@ enum Shaders {
         if (turns == 1 || turns == 3) {
             footprint = float2(footprint.y, footprint.x);
         }
-        float3 src = evs_source(texA, texB, lin, suv, footprint, u);
+        // Before/after shows the file untouched, so with the bend it was shot with.
+        bool straighten = u.lensA.x > 0.5 && u.frameA.y < 0.5;
+        float2 recorded = suv;
+        if (straighten) {
+            recorded = evs_lens(lensTable, u.lensA.y, suv, footprint);
+        }
+        float3 src = evs_source(texA, texB, lin, recorded, footprint, straighten, u);
 
         float3 c;
         float overlay = 0.0;

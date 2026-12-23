@@ -538,7 +538,7 @@ private struct PresetDialog: View {
         let replaces = model.presets.contains { $0.name == trimmed }
         VStack(alignment: .leading, spacing: Theme.Space.x4) {
             DialogHeader(title: "Save preset")
-            Text("Saves the current look. Input settings stay with the footage and are not part of a preset.")
+            Text("Saves the current look. Input and lens settings stay with the footage and are not part of a preset.")
                 .font(Theme.Typography.body)
                 .foregroundStyle(Theme.Palette.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

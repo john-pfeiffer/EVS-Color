@@ -57,6 +57,66 @@ public struct InputSettings: Codable, Equatable {
     }
 }
 
+/// The wide-angle picture to straighten: how the camera laid its lens over the frame.
+public enum LensMode: String, Codable, CaseIterable, Identifiable {
+    /// The picture is shown as it was shot.
+    case off
+    /// GoPro Wide: the lens's own picture, with the bend of a fisheye.
+    case wide
+    /// GoPro SuperView: a 4:3 Wide picture, stretched to fill 16:9.
+    case superView
+    /// GoPro HyperView: an 8:7 Wide picture, stretched to fill 16:9.
+    case hyperView
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .off: return "Off"
+        case .wide: return "GoPro Wide"
+        case .superView: return "GoPro SuperView"
+        case .hyperView: return "GoPro HyperView"
+        }
+    }
+
+    /// Where Zoom starts. Straightened as wide as they go, the two stretched pictures
+    /// show about 120° across, which an ordinary lens never does; these bring all three
+    /// to about 100°.
+    public var defaultZoom: Double {
+        switch self {
+        case .off, .wide: return 0
+        case .superView: return 40
+        case .hyperView: return 50
+        }
+    }
+}
+
+/// Straightening of wide-angle footage. Like the input settings it describes how the file
+/// was shot, not how it should look, so it stays with the file.
+public struct LensSettings: Codable, Equatable {
+    public var mode: LensMode = .off
+    /// 0…100: how much of the bend is taken out.
+    public var amount: Double = 100
+    /// 0…100: 0 is the widest picture without empty edges, 100 is that at twice the size.
+    public var zoom: Double = 0
+
+    public init() {}
+
+    /// The usual settings for a lens.
+    public init(mode: LensMode) {
+        self.mode = mode
+        zoom = mode.defaultZoom
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = LensSettings(mode: c.value(.mode, .off))
+        mode = d.mode
+        amount = c.value(.amount, d.amount)
+        zoom = c.value(.zoom, d.zoom)
+    }
+}
+
 public struct BasicSettings: Codable, Equatable {
     /// Stops, −5…+5. Applied in linear light before the conversion.
     public var exposure: Double = 0
@@ -314,6 +374,7 @@ public struct GradeSettings: Codable, Equatable {
 
     public var version = GradeSettings.currentVersion
     public var input = InputSettings()
+    public var lens = LensSettings()
     public var basic = BasicSettings()
     public var wheels = WheelSettings()
     public var look = LookSettings()
@@ -329,6 +390,7 @@ public struct GradeSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = c.value(.version, GradeSettings.currentVersion)
         input = c.value(.input, InputSettings())
+        lens = c.value(.lens, LensSettings())
         basic = c.value(.basic, BasicSettings())
         wheels = c.value(.wheels, WheelSettings())
         look = c.value(.look, LookSettings())
@@ -339,11 +401,13 @@ public struct GradeSettings: Codable, Equatable {
         masks = c.value(.masks, [])
     }
 
-    /// The same grade with a different input section — used when pasting a look onto
-    /// footage from another camera, where the input settings should stay put.
+    /// The same grade with the input and lens sections of another — used when pasting a
+    /// look onto footage from another camera, where what describes the footage should
+    /// stay put.
     public func keepingInput(of other: GradeSettings) -> GradeSettings {
         var g = self
         g.input = other.input
+        g.lens = other.lens
         return g
     }
 }

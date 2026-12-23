@@ -395,7 +395,8 @@ final class AppModel: ObservableObject {
                     continue
                 }
                 let camera = await MediaProbe.camera(of: url, kind: kind)
-                let item = MediaItem(url: url, kind: kind, camera: camera)
+                let lens = await MediaProbe.recordedLens(of: url, kind: kind)
+                let item = MediaItem(url: url, kind: kind, camera: camera, recordedLens: lens)
                 items.append(item)
                 firstID = firstID ?? item.id
                 let id = item.id
@@ -512,12 +513,15 @@ final class AppModel: ObservableObject {
         saveSession()
     }
 
-    /// A new file starts ungraded, with the input settings last used for its camera.
+    /// A new file starts ungraded, with the input settings last used for its camera and
+    /// the lens it was shot with straightened. The lens is not remembered per camera: a
+    /// GoPro changes it from clip to clip.
     private func defaultGrade(for item: MediaItem) -> GradeSettings {
         var g = GradeSettings()
         if let camera = item.camera, let input = cameraDefaults[camera] {
             g.input = input
         }
+        g.lens = item.defaultLens
         return g
     }
 
@@ -608,7 +612,7 @@ final class AppModel: ObservableObject {
         hasClipboard = true
     }
 
-    /// Pastes everything except the input section, which belongs to the footage.
+    /// Pastes everything except the input and lens sections, which belong to the footage.
     func pasteGrade() {
         guard let clipboard else { return }
         change { $0 = clipboard.keepingInput(of: $0) }
@@ -764,6 +768,7 @@ final class AppModel: ObservableObject {
         // Presets carry the look, not the camera settings.
         var stored = grade
         stored.input = InputSettings()
+        stored.lens = LensSettings()
         if let index = presets.firstIndex(where: { $0.name == trimmed }) {
             presets[index].grade = stored
         } else {

@@ -37,6 +37,8 @@ public enum UniformSlot: Int, CaseIterable {
     case grainA
     /// x: background grey, y/z: chroma sample offset in uv, w: source orientation (quarter turns clockwise).
     case outA
+    /// x: straighten the lens, y: points along each side of the lens table.
+    case lensA
     /// R′G′B′ → Y′, Cb, Cr sample rows (xyz · rgb + w), used when rendering for export.
     case toY, toCb, toCr
 }
