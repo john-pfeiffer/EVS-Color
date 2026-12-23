@@ -526,8 +526,14 @@ pointer up $(( EXPOSURE_ZERO_X + 26 )) "$EXPOSURE_Y"
 pointer move 400 300
 sleep 2
 capture f4-picture-again
-pointer move 400 $(( CUR_H - 1 ))
+# Six points short of the edge: inside the zone that calls the panel, without pressing
+# the pointer into the edge itself, which is what calls the Dock.
+pointer move 400 $(( CUR_H - 6 ))
 capture f5-bottom-in
+# And pressed into the edge, to see what the Dock does there.
+pointer move 400 $(( CUR_H - 1 ))
+sleep 1
+capture f5b-bottom-edge
 pointer move 400 300
 sleep 2
 pointer move 400 0
@@ -566,7 +572,7 @@ POINTER_PAUSE=0 pointer move $(( CUR_W - 1 )) 400
 sleep 1.3
 POINTER_PAUSE=0 pointer move 400 300
 sleep 1.6
-POINTER_PAUSE=0 pointer move 400 $(( CUR_H - 1 ))
+POINTER_PAUSE=0 pointer move 400 $(( CUR_H - 6 ))
 sleep 1.3
 POINTER_PAUSE=0 pointer move 400 300
 sleep 1.6

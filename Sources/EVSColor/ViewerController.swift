@@ -4,6 +4,13 @@ import EVSColorCore
 import EVSColorRender
 import MetalKit
 import SwiftUI
+import os
+
+private let viewerLog = Logger(subsystem: "com.evs.color", category: "viewer")
+
+private func describe(_ size: CGSize) -> String {
+    "\(Int(size.width.rounded()))x\(Int(size.height.rounded()))"
+}
 
 /// Where the picture sits inside the viewer, in points with the origin at the top-left.
 struct ViewerLayout: Equatable {
@@ -41,6 +48,11 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     private var blank: MTLTexture?
     private weak var view: MTKView?
     private var presentsNow = false
+    /// True while the drawing surface is held at the size the window is heading for,
+    /// during a full-screen transition.
+    private var holdsTransitionSize = false
+    /// Sizes are written to the log until this time, around a transition.
+    private var logsSizesUntil: CFTimeInterval = 0
     weak var model: AppModel?
     weak var player: PlayerController?
 
@@ -204,14 +216,41 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         dirty = true
+        if CACurrentMediaTime() < logsSizesUntil {
+            viewerLog.debug("surface becomes \(describe(size), privacy: .public), view \(describe(view.bounds.size), privacy: .public)")
+        }
     }
 
     /// Draws a frame and has it on screen with the window's current layout, instead of
     /// at the display's next refresh. For the moments when macOS takes a picture of the
     /// window to animate, going into and out of full screen: a frame drawn for the old
     /// layout would be stretched to the new one for the length of the transition.
-    func drawNow() {
+    ///
+    /// `destination` is the size the window is on its way to. macOS stretches its
+    /// picture of the window to that shape, so the frame is drawn on a surface the size
+    /// the picture's area will have then: what is animated already has its final shape,
+    /// and nothing settles when the window arrives.
+    func drawNow(windowWillBe destination: CGSize? = nil) {
         guard let view, let layer = view.layer as? CAMetalLayer else { return }
+        if let destination, let window = view.window {
+            // What surrounds the picture keeps its size while the window changes.
+            let aroundWidth = window.frame.width - view.bounds.width
+            let aroundHeight = window.frame.height - view.bounds.height
+            let width = destination.width - aroundWidth
+            let height = destination.height - aroundHeight
+            logsSizesUntil = CACurrentMediaTime() + 6
+            if aroundWidth > -0.5, aroundHeight > -0.5, width >= 1, height >= 1 {
+                let scale = window.backingScaleFactor
+                let size = CGSize(width: (width * scale).rounded(), height: (height * scale).rounded())
+                holdsTransitionSize = true
+                view.autoResizeDrawable = false
+                if view.drawableSize != size {
+                    view.drawableSize = size
+                }
+            }
+            let held = holdsTransitionSize
+            viewerLog.debug("transition draw: window \(describe(window.frame.size), privacy: .public) heading for \(describe(destination), privacy: .public), view \(describe(view.bounds.size), privacy: .public), surface \(describe(view.drawableSize), privacy: .public), held \(held, privacy: .public)")
+        }
         dirty = true
         presentsNow = true
         layer.presentsWithTransaction = true
@@ -222,8 +261,34 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         }
     }
 
+    /// The transition is over: the surface follows the view's own size again.
+    func endTransition() {
+        holdsTransitionSize = false
+        dirty = true
+        guard let view else { return }
+        view.autoResizeDrawable = true
+        viewerLog.debug("transition ended: window \(describe(view.window?.frame.size ?? .zero), privacy: .public), view \(describe(view.bounds.size), privacy: .public), surface \(describe(view.drawableSize), privacy: .public)")
+    }
+
+    /// Outside a transition the surface is as large as the view. MTKView sees to that
+    /// when the view changes size; this catches a size left over from a transition,
+    /// whatever order macOS reported the end of it in.
+    private func syncDrawableSize(_ view: MTKView) {
+        guard !holdsTransitionSize, let window = view.window else { return }
+        let scale = window.backingScaleFactor
+        let wanted = CGSize(
+            width: (view.bounds.width * scale).rounded(), height: (view.bounds.height * scale).rounded())
+        guard wanted.width >= 1, wanted.height >= 1 else { return }
+        let current = view.drawableSize
+        guard abs(current.width - wanted.width) > 1 || abs(current.height - wanted.height) > 1 else { return }
+        view.drawableSize = wanted
+        dirty = true
+        viewerLog.debug("surface corrected from \(describe(current), privacy: .public) to \(describe(wanted), privacy: .public)")
+    }
+
     func draw(in view: MTKView) {
         guard let renderer, let blank else { return }
+        syncDrawableSize(view)
         let now = CACurrentMediaTime()
 
         var newFrame = false
@@ -314,7 +379,10 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
             commandBuffer.present(drawable)
             commandBuffer.commit()
         }
-        dirty = false
+        // A frame that was handed a surface of the old size is drawn again at the new one.
+        let surface = view.drawableSize
+        dirty = !holdsTransitionSize
+            && (abs(Double(surface.width) - targetWidth) > 1 || abs(Double(surface.height) - targetHeight) > 1)
         let finished = CACurrentMediaTime()
         InteractionMeter.shared.noteFrame(preparing: finished - now, waited: settingsChangedAt.map { finished - $0 })
         settingsChangedAt = nil
@@ -343,16 +411,18 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
 
     private func publishLayout(view: MTKView, transform: ViewTransform, hasImage: Bool) {
         let size = view.bounds.size
-        // Drawable pixels per point.
-        let backing = size.width > 0 ? targetWidth / Double(size.width) : 2
+        // Drawable pixels per point, each way: they differ only while the surface is
+        // held at a transition's size.
+        let across = size.width > 0 ? targetWidth / Double(size.width) : 2
+        let down = size.height > 0 ? targetHeight / Double(size.height) : across
         var next = ViewerLayout()
         next.viewSize = size
         next.hasImage = hasImage
         next.isFit = isFit
-        if hasImage, backing > 0 {
+        if hasImage, across > 0, down > 0 {
             next.imageRect = CGRect(
-                x: transform.originX / backing, y: transform.originY / backing,
-                width: imageWidth * transform.scale / backing, height: imageHeight * transform.scale / backing)
+                x: transform.originX / across, y: transform.originY / down,
+                width: imageWidth * transform.scale / across, height: imageHeight * transform.scale / down)
             next.zoomPercent = Int((transform.scale * 100).rounded())
         }
         if next != layout {
