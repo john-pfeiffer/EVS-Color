@@ -8,7 +8,7 @@ import Foundation
 /// `UniformSlot`, so the two sides cannot drift apart in layout.
 enum Shaders {
     static var source: String {
-        header + GradeUniforms.metalStructSource + body + EffectShaders.helpers + passes + EffectShaders.passes
+        header + GradeUniforms.metalStructSource + body + EffectShaders.helpers + StyleShaders.helpers + passes + EffectShaders.passes + StyleShaders.passes
     }
 
     static let header = #"""
@@ -425,6 +425,28 @@ enum Shaders {
 
     static let passes = #"""
 
+    // What belongs to the file rather than the picture: noise and grain, which are fixed to
+    // the image and not the screen, and a dither against banding at the output bit depth.
+    static float3 evs_finish(float3 c, float2 uv, float2 position, constant Uniforms &u) {
+        if (u.frameA.y < 0.5) {
+            float2 suv = evs_orient(uv, int(u.outA.w + 0.5));
+            if (u.noiseA.x > 0.0) {
+                c = saturate(c + evs_sensor_noise(c, suv * u.imageSize.xy, u));
+            }
+            if (u.grainA.x > 0.0) {
+                float2 gp = suv * u.imageSize.xy / u.grainA.y + float2(u.grainA.z * 37.0, u.grainA.z * 91.0);
+                float n = evs_value_noise(gp) + evs_value_noise(gp * 1.93 + 17.0) - 1.0;
+                float lg = dot(c, EVS_LUMA);
+                c += n * u.grainA.x * (1.0 - 0.6 * lg * lg);
+            }
+        }
+        if (u.grainA.w > 0.0) {
+            float dn = evs_hash(position + float2(u.grainA.z * 13.0, 7.0)) + evs_hash(position + float2(31.0, u.grainA.z * 5.0 + 3.0)) - 1.0;
+            c += dn * u.grainA.w;
+        }
+        return saturate(c);
+    }
+
     // ---------------------------------------------------------------- main pass
     //
     // Used up to three times per frame: into the prepared picture when an effect needs one
@@ -442,10 +464,12 @@ enum Shaders {
                                       texture2d<float> lensTable [[texture(6)]],
                                       texture2d<float> prepared [[texture(7)]],
                                       texture2d<float> hazeTex [[texture(8)]],
+                                      constant float4 *marks [[buffer(1)]],
                                       sampler lin [[sampler(0)]]) {
         float2 uv = in.pos.xy * u.viewA.xy + u.viewA.zw;
         bool preparing = u.stageA.y > 0.5;
-        if (preparing) {
+        bool unfinished = u.stageA.z > 0.5;
+        if (preparing || unfinished) {
             // The pixels along the rim repeat the picture's edge, for the samples between.
             uv = clamp(uv, float2(0.0), float2(1.0));
         } else if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
@@ -462,19 +486,21 @@ enum Shaders {
             c = evs_compress(ready.rgb);
             overlay = ready.a;
         } else {
+            // The grade and its masks belong to the picture, wherever the camera points.
+            float2 seen = evs_camera(uv, u);
             float3 src;
             if (start == 1) {
-                src = evs_prepared(prepared, lin, uv, u).rgb;
+                src = evs_prepared(prepared, lin, seen, u).rgb;
             } else {
                 float2 footprint;
-                float2 at = evs_recorded(lensTable, uv, footprint, u);
+                float2 at = evs_recorded(lensTable, seen, footprint, u);
                 src = evs_source(texA, texB, lin, at, footprint, u.lensA.x > 0.5 && u.frameA.y < 0.5, u);
             }
             if (u.frameA.y > 0.5) {
                 // Before/after: show the source untouched.
                 c = saturate(src);
             } else {
-                GradeResult g = evs_grade(src, uv, u, techLUT, lookLUT);
+                GradeResult g = evs_grade(src, seen, u, techLUT, lookLUT);
                 c = g.color;
                 overlay = g.overlay;
             }
@@ -511,6 +537,12 @@ enum Shaders {
                 c = 1.0 - (1.0 - c) * (1.0 - saturate(glow));
             }
 
+            // Light leaks reach the film in the camera, before anything a projector does.
+            float2 place = (uv - 0.5) * float2(u.frameA.x, 1.0);
+            if (u.filmA.z > 0.5) {
+                c = evs_leaks(c, place, marks, u);
+            }
+
             // Vignette.
             if (u.vigA.x != 0.0) {
                 float v = smoothstep(u.vigA.y - u.vigA.z, u.vigA.y + u.vigA.z, d);
@@ -521,16 +553,12 @@ enum Shaders {
                 }
             }
 
-            // Noise and grain are fixed to the image rather than the screen.
-            float2 suv = evs_orient(uv, int(u.outA.w + 0.5));
-            if (u.noiseA.x > 0.0) {
-                c = saturate(c + evs_sensor_noise(c, suv * u.imageSize.xy, u));
+            // Old film.
+            if (u.filmA.x != 0.0) {
+                c = evs_flicker(c, place, u);
             }
-            if (u.grainA.x > 0.0) {
-                float2 gp = suv * u.imageSize.xy / u.grainA.y + float2(u.grainA.z * 37.0, u.grainA.z * 91.0);
-                float n = evs_value_noise(gp) + evs_value_noise(gp * 1.93 + 17.0) - 1.0;
-                float lg = dot(c, EVS_LUMA);
-                c += n * u.grainA.x * (1.0 - 0.6 * lg * lg);
+            if (u.filmA.y > 0.5) {
+                c = evs_film_marks(c, place, marks, u);
             }
         }
 
@@ -539,12 +567,10 @@ enum Shaders {
             c = mix(c, float3(1.0, 0.16, 0.12), overlay * 0.45);
         }
 
-        // Dither away banding at the output bit depth.
-        if (u.grainA.w > 0.0) {
-            float dn = evs_hash(in.pos.xy + float2(u.grainA.z * 13.0, 7.0)) + evs_hash(in.pos.xy + float2(31.0, u.grainA.z * 5.0 + 3.0)) - 1.0;
-            c += dn * u.grainA.w;
+        if (unfinished) {
+            return float4(saturate(c), 1.0);
         }
-        return float4(saturate(c), 1.0);
+        return float4(evs_finish(c, uv, in.pos.xy, u), 1.0);
     }
 
     // ---------------------------------------------------------------- pyramid

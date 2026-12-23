@@ -41,7 +41,8 @@ public enum UniformSlot: Int, CaseIterable {
     /// x: straighten the lens, y: points along each side of the lens table.
     case lensA
     /// Where the main pass starts — x: 0 the file, 1 a prepared source, 2 a prepared
-    /// picture; y: 1 when it stops after the grade, to prepare a picture.
+    /// picture; y: 1 when it stops after the grade, to prepare a picture; z: 1 when it
+    /// stops before the noise, to finish a picture for the glitch pass.
     case stageA
     /// Picture uv → uv in the prepared texture: `uv * xy + zw`.
     case stageMap
@@ -49,7 +50,8 @@ public enum UniformSlot: Int, CaseIterable {
     case stageSize
     /// Blur — x/y: centre, z: style, w: travel from one sample to the next.
     case blurA
-    /// Directional blur — x/y: its direction in picture heights.
+    /// Directional blur — x/y: its direction in picture heights, z: turn on the way, for
+    /// the blur of a camera shake.
     case blurB
     /// x: copies in the echo; their weights follow, and w of `echoB` is 1 / the sum of all.
     case echoA, echoB
@@ -61,6 +63,17 @@ public enum UniformSlot: Int, CaseIterable {
     case noiseA
     /// x: source pixels per output pixel.
     case noiseB
+    /// The camera — x/y: where it points, in picture heights from the middle, z/w: cosine
+    /// and sine of its turn, times the part of the picture shown.
+    case poseA
+    /// x: the camera has moved.
+    case poseB
+    /// Old film and light leaks — x: brightness in stops, y: marks, z: leaks.
+    case filmA
+    /// Glitch — x: strength now, y: pattern, z: style, w: amount.
+    case glitchA
+    /// x: seconds, y: number of the frame, z: where the crease starts.
+    case glitchB
     /// R′G′B′ → Y′, Cb, Cr sample rows (xyz · rgb + w), used when rendering for export.
     case toY, toCb, toCr
 }

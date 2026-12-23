@@ -145,7 +145,7 @@ enum EffectShaders {
     // Where a point of the picture has moved after a stretch of the exposure. All three
     // movements add up: going t and then s is the same as going t + s, so a long smooth
     // streak can be built from a few short passes.
-    static float2 evs_travel(float2 p, float t, int style, float2 direction) {
+    static float2 evs_travel(float2 p, float t, int style, float3 direction) {
         if (style == 0) {
             return p * exp(t);
         }
@@ -154,7 +154,11 @@ enum EffectShaders {
             float s = sin(t);
             return float2(p.x * c - p.y * s, p.x * s + p.y * c);
         }
-        return p + direction * t;
+        if (style == 3) {
+            // A shaken camera: a small shift with a small turn.
+            return p + (direction.xy + direction.z * float2(-p.y, p.x)) * t;
+        }
+        return p + direction.xy * t;
     }
 
     // Eight samples along the movement. The next pass takes eight steps eight times as
@@ -169,7 +173,7 @@ enum EffectShaders {
         int style = int(u.blurA.z + 0.5);
         float3 sum = float3(0.0);
         for (int i = 0; i < 8; i++) {
-            float2 q = evs_travel(p, (float(i) - 3.5) * u.blurA.w, style, u.blurB.xy);
+            float2 q = evs_travel(p, (float(i) - 3.5) * u.blurA.w, style, u.blurB.xyz);
             q = evs_mirror(q / shape + u.blurA.xy);
             sum += picture.sample(lin, q * u.stageMap.xy + u.stageMap.zw, level(0.0)).rgb;
         }

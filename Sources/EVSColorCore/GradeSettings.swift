@@ -216,6 +216,10 @@ public protocol EffectSettings: Codable, Equatable {
     init()
     /// How the effect looks when it is first switched on.
     static var starting: Self { get }
+    /// True when the settings, with the switch on, change the picture.
+    var hasEffect: Bool { get }
+    /// Gives settings that do nothing something to do.
+    mutating func begin()
 }
 
 extension EffectSettings {
@@ -224,13 +228,19 @@ extension EffectSettings {
         self.amount = amount
     }
 
+    public var hasEffect: Bool { amount != 0 }
+
+    public mutating func begin() {
+        amount = Self.starting.amount
+    }
+
     /// True when the effect changes the picture.
-    public var isOn: Bool { enabled && amount != 0 }
+    public var isOn: Bool { enabled && hasEffect }
 
     /// Switches the effect on or off, with something to see if its amount was nothing.
     public mutating func setOn(_ on: Bool) {
-        if on, amount == 0 {
-            amount = Self.starting.amount
+        if on, !hasEffect {
+            begin()
         }
         enabled = on
     }
@@ -411,6 +421,157 @@ public struct NoiseSettings: EffectSettings {
         amount = c.value(.amount, d.amount)
         size = c.value(.size, d.size)
         color = c.value(.color, d.color)
+    }
+}
+
+public enum ShakeStyle: String, Codable, CaseIterable, Identifiable {
+    /// The unrest of a camera held in the hand.
+    case handheld
+    /// Knocks that throw the camera about, with calm in between.
+    case hits
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .handheld: return "Handheld"
+        case .hits: return "Hits"
+        }
+    }
+}
+
+/// Moves the picture as if the camera had moved. Video only.
+public struct ShakeSettings: EffectSettings {
+    public var enabled = true
+    public var style = ShakeStyle.handheld
+    /// 0…100.
+    public var amount: Double = 0
+    public var speed: Double = 50
+
+    public init() {}
+
+    public static let starting = ShakeSettings(amount: 40)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ShakeSettings()
+        enabled = c.value(.enabled, d.enabled)
+        style = c.value(.style, d.style)
+        amount = c.value(.amount, d.amount)
+        speed = c.value(.speed, d.speed)
+    }
+}
+
+public enum GlitchStyle: String, Codable, CaseIterable, Identifiable {
+    /// A damaged digital video: blocks from the wrong place, colours left behind.
+    case digital
+    /// A worn video tape: smeared colour, lines that do not line up, dropouts.
+    case tape
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .digital: return "Digital"
+        case .tape: return "Tape"
+        }
+    }
+}
+
+public struct GlitchSettings: EffectSettings {
+    public var enabled = true
+    public var style = GlitchStyle.digital
+    /// 0…100.
+    public var amount: Double = 0
+    /// 0…100: how often it breaks up.
+    public var frequency: Double = 50
+    /// 1…20: another run of accidents.
+    public var variation: Double = 1
+
+    public init() {}
+
+    public static let starting = GlitchSettings(amount: 50)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = GlitchSettings()
+        enabled = c.value(.enabled, d.enabled)
+        style = c.value(.style, d.style)
+        amount = c.value(.amount, d.amount)
+        frequency = c.value(.frequency, d.frequency)
+        variation = c.value(.variation, d.variation)
+    }
+}
+
+/// The marks of a film that has been through the projector too often.
+public struct FilmSettings: EffectSettings {
+    public var enabled = true
+    /// 0…100.
+    public var dust: Double = 0
+    public var flicker: Double = 0
+    public var wobble: Double = 0
+    /// 1…20: another piece of film.
+    public var variation: Double = 1
+
+    /// Dust stands for the whole where one figure is asked for.
+    public var amount: Double {
+        get { dust }
+        set { dust = newValue }
+    }
+
+    public var hasEffect: Bool { dust != 0 || flicker != 0 || wobble != 0 }
+
+    public mutating func begin() {
+        dust = FilmSettings.starting.dust
+        flicker = FilmSettings.starting.flicker
+        wobble = FilmSettings.starting.wobble
+    }
+
+    public init() {}
+
+    public static let starting: FilmSettings = {
+        var s = FilmSettings()
+        s.dust = 45
+        s.flicker = 40
+        s.wobble = 40
+        return s
+    }()
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, dust, flicker, wobble, variation
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = FilmSettings()
+        enabled = c.value(.enabled, d.enabled)
+        dust = c.value(.dust, d.dust)
+        flicker = c.value(.flicker, d.flicker)
+        wobble = c.value(.wobble, d.wobble)
+        variation = c.value(.variation, d.variation)
+    }
+}
+
+/// Stray light that reached the film through a gap in the camera.
+public struct LeakSettings: EffectSettings {
+    public var enabled = true
+    /// 0…100.
+    public var amount: Double = 0
+    public var speed: Double = 50
+    /// 1…20: another set of leaks.
+    public var variation: Double = 1
+
+    public init() {}
+
+    public static let starting = LeakSettings(amount: 50)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = LeakSettings()
+        enabled = c.value(.enabled, d.enabled)
+        amount = c.value(.amount, d.amount)
+        speed = c.value(.speed, d.speed)
+        variation = c.value(.variation, d.variation)
     }
 }
 
@@ -609,6 +770,10 @@ public struct GradeSettings: Codable, Equatable {
     public var blurVignette = BlurVignetteSettings()
     public var vignette = VignetteSettings()
     public var colorSplit = ColorSplitSettings()
+    public var shake = ShakeSettings()
+    public var glitch = GlitchSettings()
+    public var film = FilmSettings()
+    public var leaks = LeakSettings()
     public var noise = NoiseSettings()
     public var grain = GrainSettings()
     public var masks: [MaskLayer] = []
@@ -630,6 +795,10 @@ public struct GradeSettings: Codable, Equatable {
         blurVignette = c.value(.blurVignette, BlurVignetteSettings())
         vignette = c.value(.vignette, VignetteSettings())
         colorSplit = c.value(.colorSplit, ColorSplitSettings())
+        shake = c.value(.shake, ShakeSettings())
+        glitch = c.value(.glitch, GlitchSettings())
+        film = c.value(.film, FilmSettings())
+        leaks = c.value(.leaks, LeakSettings())
         noise = c.value(.noise, NoiseSettings())
         grain = c.value(.grain, GrainSettings())
         masks = c.value(.masks, [])

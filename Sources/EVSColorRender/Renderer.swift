@@ -153,6 +153,8 @@ public final class Renderer {
     /// The file's frame with earlier ones on top, which the grade then starts from.
     private var echoStage: MTLTexture?
     private var echoLevels: [MTLTexture] = []
+    /// The whole picture with every other effect, for a glitch to take apart.
+    private var finished: MTLTexture?
     private let history = FrameHistory()
 
     /// Longest side of the buffer the blur and glow effects are built from.
@@ -294,7 +296,7 @@ public final class Renderer {
     }
 
     private func runPass(_ cb: MTLCommandBuffer, target: MTLTexture, fragment: String,
-                         uniforms: GradeUniforms, textures: [MTLTexture?]) throws {
+                         uniforms: GradeUniforms, textures: [MTLTexture?], marks: [Vec4]? = nil) throws {
         let pso = try pipeline(fragment, target.pixelFormat)
         let rp = MTLRenderPassDescriptor()
         rp.colorAttachments[0].texture = target
@@ -306,6 +308,12 @@ public final class Renderer {
         enc.setRenderPipelineState(pso)
         uniforms.withBytes { raw in
             enc.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 0)
+        }
+        if let marks {
+            // The shader looks at as many as the uniforms say, but something must be bound.
+            (marks.isEmpty ? [Vec4(0, 0, 0, 0)] : marks).withUnsafeBytes { raw in
+                enc.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 1)
+            }
         }
         for (i, t) in textures.enumerated() {
             enc.setFragmentTexture(t, index: i)
@@ -386,6 +394,54 @@ public final class Renderer {
 
     // MARK: - Rendering
 
+    /// What moves by itself, at this moment of the clip. A photo has no time: the camera
+    /// stands still, and a glitch shows in full.
+    private func addMotion(to u: inout GradeUniforms, options: FrameOptions, aspect: Double) {
+        let s = options.settings
+        let time = options.time ?? 0
+        if options.time != nil, s.shake.isOn || s.film.isOn {
+            let pose = EffectMotion.pose(s, at: time)
+            let shown = EffectMotion.crop(for: EffectMotion.furthest(s), aspect: aspect)
+            u[.poseA] = Vec4(Float(pose.x), Float(pose.y), Float(cos(pose.angle) * shown), Float(sin(pose.angle) * shown))
+            u[.poseB] = Vec4(1, 0, 0, 0)
+        }
+        u[.filmA] = Vec4(
+            options.time == nil ? 0 : Float(EffectMotion.flicker(s.film, at: time)),
+            Float(EffectMotion.filmMarks(s.film, at: time, aspect: aspect).count),
+            Float(EffectMotion.leaks(s.leaks, at: time, aspect: aspect).count), 0)
+        if s.glitch.isOn {
+            let burst = options.time == nil
+                ? EffectMotion.Burst(strength: 0.8, pattern: 7919 * Int(s.glitch.variation.rounded()) % 100_003)
+                : EffectMotion.burst(s.glitch, at: time)
+            let amount = s.glitch.amount / 100
+            u[.glitchA] = Vec4(
+                Float(burst.strength * pow(amount, 0.8)), Float(burst.pattern),
+                Float(GlitchStyle.allCases.firstIndex(of: s.glitch.style) ?? 0), Float(amount))
+            // Kept small enough for the shader's single precision.
+            u[.glitchB] = Vec4(
+                Float(time.truncatingRemainder(dividingBy: 1000)), Float(options.frameNumber),
+                Float((s.glitch.variation * 0.618).truncatingRemainder(dividingBy: 1)), 0)
+        }
+    }
+
+    /// The dirt on the film and the leaks, two rows of numbers each, dirt first.
+    static func marks(_ options: FrameOptions, aspect: Double) -> [Vec4] {
+        let time = options.time ?? 0
+        var rows: [Vec4] = []
+        for m in EffectMotion.filmMarks(options.settings.film, at: time, aspect: aspect) {
+            rows.append(Vec4(Float(m.x), Float(m.y), Float(m.size), Float(m.angle)))
+            rows.append(Vec4(Float(m.kind.rawValue), Float(m.bend), Float(m.strength), Float(m.seed)))
+        }
+        for (i, l) in EffectMotion.leaks(options.settings.leaks, at: time, aspect: aspect).enumerated() {
+            rows.append(Vec4(Float(l.x), Float(l.y), Float(cos(l.angle)), Float(sin(l.angle))))
+            rows.append(Vec4(Float(1 / l.length), Float(1 / l.width), Float(l.strength), Float(i) * 2.4 + Float(options.settings.leaks.variation)))
+        }
+        return rows
+    }
+
+    /// Time the shutter is open, for the blur of a camera shake.
+    static let shutter = 1.0 / 60
+
     /// Builds the complete uniform block for a frame.
     public func uniforms(for source: FrameSource, options: FrameOptions, view: ViewTransform,
                          effectsSize: (width: Int, height: Int)) -> GradeUniforms {
@@ -427,6 +483,9 @@ public final class Renderer {
         noise.w = Float(options.frameNumber)
         u[.noiseA] = noise
         u[.noiseB] = Vec4(Float(1 / max(view.scale, 1e-6)), 0, 0, 0)
+        if !options.bypass {
+            addMotion(to: &u, options: options, aspect: Double(source.aspect))
+        }
         u[.outA] = Vec4(options.background, chromaOffset.x, chromaOffset.y, Float(source.quarterTurns))
         return u
     }
@@ -522,6 +581,8 @@ public final class Renderer {
         let needsSmall = glowOn || hazeOn || edgeBlurOn || histogramOn
         let blurOn = !options.bypass && settings.blur.isOn
         let splitOn = !options.bypass && settings.colorSplit.isOn
+        let glitchOn = !options.bypass && settings.glitch.isOn
+        let marks = options.bypass ? [] : Renderer.marks(options, aspect: Double(source.aspect))
 
         // The prepared picture is at most this many times larger than the effects buffer.
         let grid = StageGrid(source: source, view: view)
@@ -565,23 +626,32 @@ public final class Renderer {
         }
 
         // --- The graded picture, for the effects that need all of it --------------------
-        if blurOn || splitOn {
-            let travel = blurOn ? settings.blur.travel : 0
-            let passes = blurOn ? Renderer.blurPasses(reach: travel * blurReach(settings.blur, aspect: Double(source.aspect)) * Double(grid.height)) : 0
-            try ensureStage(grid, count: blurOn ? 2 : 1, levels: levels)
+        var smears = options.bypass ? [] : shakeSmear(options, aspect: Double(source.aspect), height: Double(grid.height)).map { [$0] } ?? []
+        if blurOn {
+            let reach = settings.blur.travel * blurReach(settings.blur, aspect: Double(source.aspect))
+            smears.append(Smear(
+                a: u[.blurA], b: u[.blurB], travel: settings.blur.travel,
+                passes: Renderer.blurPasses(reach: reach * Double(grid.height))))
+        }
+        if !smears.isEmpty || splitOn {
+            try ensureStage(grid, count: smears.isEmpty ? 1 : 2, levels: levels)
             var pu = u
             pu[.viewA] = grid.view
             pu[.stageA] = Vec4(start, 1, 0, 0)
             try runPass(cb, target: stageLevels[0][0], fragment: "evs_main_fragment", uniforms: pu,
-                        textures: [texA, texB, tech, look, dummy2D, dummy2D, lensTable, prepared, dummy2D])
+                        textures: [texA, texB, tech, look, dummy2D, dummy2D, lensTable, prepared, dummy2D], marks: [])
             var current = 0
-            for pass in 0..<passes {
-                // The finest steps first: each pass smooths what the next one samples.
-                var bu = u
-                bu[.blurA].w = Float(travel / pow(8, Double(passes - pass)))
-                try runPass(cb, target: stageLevels[1 - current][0], fragment: "evs_smear_fragment", uniforms: bu,
-                            textures: [stageLevels[current][0]])
-                current = 1 - current
+            for smear in smears {
+                for pass in 0..<smear.passes {
+                    // The finest steps first: each pass smooths what the next one samples.
+                    var bu = u
+                    bu[.blurA] = smear.a
+                    bu[.blurB] = smear.b
+                    bu[.blurA].w = Float(smear.travel / pow(8, Double(smear.passes - pass)))
+                    try runPass(cb, target: stageLevels[1 - current][0], fragment: "evs_smear_fragment", uniforms: bu,
+                                textures: [stageLevels[current][0]])
+                    current = 1 - current
+                }
             }
             try buildPyramid(cb, views: Array(stageLevels[current].prefix(levels)))
             start = 2
@@ -608,12 +678,13 @@ public final class Renderer {
             su[.splitA] = Vec4(0, 0, 0, 0)
             su[.noiseA] = Vec4(0, 1, 0, 0)
             su[.grainA] = Vec4(0, 1, 0, 0)
+            su[.filmA] = Vec4(0, 0, 0, 0)
             var sFrame = su[.frameA]
             sFrame.y = 0
             sFrame.w = -1
             su[.frameA] = sFrame
             try runPass(cb, target: smallLevels[0], fragment: "evs_main_fragment", uniforms: su,
-                        textures: [texA, texB, tech, look, dummy2D, dummy2D, lensTable, prepared, dummy2D])
+                        textures: [texA, texB, tech, look, dummy2D, dummy2D, lensTable, prepared, dummy2D], marks: [])
             try buildPyramid(cb, views: smallLevels)
 
             var gu = u
@@ -642,12 +713,49 @@ public final class Renderer {
             }
         }
 
-        try runPass(cb, target: target, fragment: "evs_main_fragment", uniforms: u,
-                    textures: [texA, texB, tech, look,
-                               edgeBlurOn ? smallTexture : dummy2D,
-                               glowOn ? glowTexture : dummy2D,
-                               lensTable, prepared,
-                               hazeOn ? hazeTexture : dummy2D])
+        let inputs = [texA, texB, tech, look,
+                      edgeBlurOn ? smallTexture : dummy2D,
+                      glowOn ? glowTexture : dummy2D,
+                      lensTable, prepared,
+                      hazeOn ? hazeTexture : dummy2D]
+        guard glitchOn else {
+            finished = nil
+            try runPass(cb, target: target, fragment: "evs_main_fragment", uniforms: u, textures: inputs, marks: marks)
+            return
+        }
+        if finished?.width != grid.width || finished?.height != grid.height {
+            finished = try makeStage(grid, levels: 1)
+        }
+        guard let finished else { throw RendererError.resource("finished picture") }
+        var fu = u
+        fu[.viewA] = grid.view
+        fu[.stageA].z = 1
+        try runPass(cb, target: finished, fragment: "evs_main_fragment", uniforms: fu, textures: inputs, marks: marks)
+        try runPass(cb, target: target, fragment: "evs_glitch_fragment", uniforms: u, textures: [finished])
+    }
+
+    /// One smooth blur along a movement, in a number of passes.
+    private struct Smear {
+        /// What the shader gets as `blurA` and `blurB`.
+        var a: Vec4
+        var b: Vec4
+        var travel: Double
+        var passes: Int
+    }
+
+    /// The blur a shaken camera leaves in this frame: how far it moves while the shutter
+    /// is open. Nil when that is less than a pixel.
+    private func shakeSmear(_ options: FrameOptions, aspect: Double, height: Double) -> Smear? {
+        let shake = options.settings.shake
+        guard shake.isOn, let time = options.time else { return nil }
+        let half = Renderer.shutter / 2
+        let from = EffectMotion.shake(shake, at: time - half), to = EffectMotion.shake(shake, at: time + half)
+        let shown = EffectMotion.crop(for: EffectMotion.furthest(options.settings), aspect: aspect)
+        let x = (to.x - from.x) / shown, y = (to.y - from.y) / shown, turn = to.angle - from.angle
+        let reach = ((x * x + y * y).squareRoot() + abs(turn) * 0.5 * (aspect * aspect + 1).squareRoot()) * height
+        guard reach > 0.75 else { return nil }
+        return Smear(a: Vec4(0.5, 0.5, 3, 0), b: Vec4(Float(x), Float(y), Float(turn), 0), travel: 1,
+                     passes: Renderer.blurPasses(reach: reach))
     }
 
     /// The furthest any point is from the still point of a blur, in picture heights: what
