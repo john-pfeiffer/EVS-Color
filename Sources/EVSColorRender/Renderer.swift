@@ -99,10 +99,15 @@ public struct FrameOptions {
         self.settings = settings
     }
 
+    /// The time to work out movement from: also for a photo, or a frame whose time is unknown.
+    var moment: Double {
+        guard let time, time.isFinite else { return 0 }
+        return max(time, 0)
+    }
+
     /// A whole number of its own for every frame of a clip.
     var frameNumber: Int {
-        guard let time, time.isFinite else { return 0 }
-        return Int((max(time, 0) * 1000).rounded()) % 1_000_000
+        Int((moment * 1000).rounded()) % 1_000_000
     }
 }
 
@@ -401,7 +406,7 @@ public final class Renderer {
     /// stands still, and a glitch shows in full.
     private func addMotion(to u: inout GradeUniforms, options: FrameOptions, aspect: Double) {
         let s = options.settings
-        let time = options.time ?? 0
+        let time = options.moment
         if options.time != nil, !options.holdStill, s.shake.isOn || s.film.isOn {
             let pose = EffectMotion.pose(s, at: time)
             let shown = EffectMotion.crop(for: EffectMotion.furthest(s), aspect: aspect)
@@ -429,7 +434,7 @@ public final class Renderer {
 
     /// The dirt on the film and the leaks, two rows of numbers each, dirt first.
     static func marks(_ options: FrameOptions, aspect: Double) -> [Vec4] {
-        let time = options.time ?? 0
+        let time = options.moment
         var rows: [Vec4] = []
         for m in EffectMotion.filmMarks(options.settings.film, at: time, aspect: aspect) {
             rows.append(Vec4(Float(m.x), Float(m.y), Float(m.size), Float(m.angle)))
@@ -750,7 +755,8 @@ public final class Renderer {
     /// is open. Nil when that is less than a pixel.
     private func shakeSmear(_ options: FrameOptions, aspect: Double, height: Double) -> Smear? {
         let shake = options.settings.shake
-        guard shake.isOn, !options.holdStill, let time = options.time else { return nil }
+        guard shake.isOn, !options.holdStill, options.time != nil else { return nil }
+        let time = options.moment
         let half = Renderer.shutter / 2
         let from = EffectMotion.shake(shake, at: time - half), to = EffectMotion.shake(shake, at: time + half)
         let shown = EffectMotion.crop(for: EffectMotion.furthest(options.settings), aspect: aspect)

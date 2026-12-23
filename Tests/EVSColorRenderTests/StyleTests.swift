@@ -249,6 +249,10 @@ final class StyleTests: XCTestCase {
     /// Everything at once, over and over, without a hole in the picture.
     func testAllTogether() throws {
         let r = try Renderer(), px = detailed()
+        // A frame that does not know its own time still gets a picture.
+        for time in [Double.nan, .infinity, -3] {
+            XCTAssertEqual(worst(try render(r, px, time: time, self.all), try render(r, px, time: 0, self.all)), 0)
+        }
         for i in 0..<12 {
             let out = try render(r, px, time: Double(i) * 0.41) {
                 self.all(&$0)
