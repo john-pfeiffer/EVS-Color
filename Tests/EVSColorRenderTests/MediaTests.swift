@@ -234,6 +234,12 @@ final class MediaTests: XCTestCase {
 
     // MARK: Echo
 
+    /// Sends the work off and waits for it, which cannot be done from an async test directly.
+    private func finish(_ cb: MTLCommandBuffer) {
+        cb.commit()
+        cb.waitUntilCompleted()
+    }
+
     /// Where the moving column of a frame begins, on the CPU.
     private func columnStart(_ buffer: CVPixelBuffer) -> Int? {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
@@ -284,8 +290,7 @@ final class MediaTests: XCTestCase {
             let made = try XCTUnwrap(cache.makeSource(from: frame.buffer, quarterTurns: 0))
             let cb = try XCTUnwrap(r.commandQueue.makeCommandBuffer())
             try r.keep(made.source, time: frame.time, echo: settings.echo, current: time, commandBuffer: cb)
-            cb.commit()
-            await cb.completed()
+            finish(cb)
             withExtendedLifetime(made.keepAlive) {}
         }
         XCTAssertFalse(r.needsEarlierFrames(for: settings.echo, at: time, frameDuration: 1.0 / 24))
