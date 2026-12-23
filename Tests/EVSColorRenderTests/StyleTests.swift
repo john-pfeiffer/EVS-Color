@@ -223,15 +223,15 @@ final class StyleTests: XCTestCase {
         XCTAssertGreaterThan(mean(plain, try render(r, px, time: nil) { $0.glitch = glitch }), 0.005)
     }
 
-    /// A scratch shows where it should, as the light or the dark line it is, and broken in
-    /// places.
+    /// A scratch shows where it should, as the light or the dark line it is, and uneven
+    /// along its length.
     func testScratchesAreDrawn() throws {
         let r = try Renderer(), px = picture { _, _ in Vec3(0.5, 0.5, 0.5) }
         var film = FilmSettings()
         film.dust = 100
         film.size = 100
         let aspect = Double(w) / Double(h)
-        var light = 0, dark = 0, rows = 0, marked = 0
+        var light = 0, dark = 0
         for frame in 0..<144 {
             let time = (Double(frame) + 0.5) / 24
             // One that runs from top to bottom, is strong, and is well inside the picture.
@@ -241,6 +241,7 @@ final class StyleTests: XCTestCase {
             guard let m = scratch else { continue }
             let out = try render(r, px, time: time) { $0.film = film }
             var lighter = 0, darker = 0
+            var weakest = Float.infinity, strongest: Float = 0
             for y in 0..<h {
                 let qy = (Double(y) + 0.5) / Double(h) - 0.5
                 let x = Int(((m.x + m.angle * (qy - m.y)) / aspect + 0.5) * Double(w))
@@ -249,18 +250,18 @@ final class StyleTests: XCTestCase {
                 if abs(most) > 0.004 {
                     lighter += most > 0 ? 1 : 0
                     darker += most < 0 ? 1 : 0
+                    weakest = min(weakest, abs(most))
+                    strongest = max(strongest, abs(most))
                 }
             }
             XCTAssertGreaterThan(lighter + darker, h / 20, "frame \(frame)")
             XCTAssertGreaterThan(m.strength > 0 ? lighter : darker, (lighter + darker) * 6 / 10, "frame \(frame)")
+            XCTAssertLessThan(weakest, strongest * 0.7, "frame \(frame): a ruled line")
             light += m.strength > 0 ? 1 : 0
             dark += m.strength < 0 ? 1 : 0
-            rows += h
-            marked += lighter + darker
         }
         XCTAssertGreaterThan(light, 5)
         XCTAssertGreaterThan(dark, 2)
-        XCTAssertLessThan(marked, rows * 95 / 100, "they are broken in places")
     }
 
     /// Size makes the damage finer or coarser without making it much more or less.
