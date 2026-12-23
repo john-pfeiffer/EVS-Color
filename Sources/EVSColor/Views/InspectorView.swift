@@ -390,6 +390,7 @@ private struct EffectsPage: View {
                 GradeSlider(title: "Speed", value: model.binding(\.shake.speed), range: 0...100, defaultValue: ShakeSettings.starting.speed)
                 Note("Zooms in just enough to hide the edges")
             }
+            SpeedSection(unavailable: isVideo ? nil : "Video only")
             EffectSection("Glow", \.glow) {
                 AmountSlider(\.glow)
                 GradeSlider(title: "Threshold", value: model.binding(\.glow.threshold), range: 0...100, defaultValue: 60)
@@ -531,6 +532,154 @@ private struct EffectSection<Effect: EffectSettings, Content: View>: View {
         .onChange(of: value.isOn, initial: true) { _, on in
             staysOpen = on || (staysOpen && model.isInteracting)
         }
+    }
+}
+
+/// Slow or fast motion over a stretch of the clip. Laid out like an effect, but its
+/// markers are moments of this one clip, so it is not copied with the effects.
+private struct SpeedSection: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
+    /// Why it cannot be used on this file.
+    let unavailable: String?
+
+    var body: some View {
+        let speed = model.grade.speed
+        let isOpen = unavailable == nil && speed.enabled
+        // Reset leaves the switch and the markers alone.
+        let fresh = speed.cleared
+        VStack(alignment: .leading, spacing: Theme.Space.x1) {
+            Toggle(isOn: Binding(
+                get: { isOpen },
+                set: { model.setSpeedOn($0) }
+            )) {
+                Text("Speed ramp")
+                    .font(Theme.Typography.labelStrong)
+                    .foregroundStyle(unavailable == nil ? Theme.Palette.textPrimary : Theme.Palette.textDisabled)
+            }
+            .toggleStyle(EVSSwitchStyle())
+            .disabled(unavailable != nil)
+            .frame(height: Theme.Size.control)
+            .overlay(alignment: .trailing) {
+                Group {
+                    if let unavailable {
+                        Text(unavailable)
+                            .font(Theme.Typography.small)
+                            .foregroundStyle(Theme.Palette.textQuiet)
+                            .padding(.trailing, Theme.Space.x2)
+                    } else if isOpen {
+                        Button("Reset") {
+                            model.change { $0.speed = fresh }
+                        }
+                        .evsButtonStyle(EVSButtonStyle(kind: .quiet, size: .small))
+                        .disabled(speed == fresh)
+                        .accessibilityLabel("Reset Speed ramp")
+                    }
+                }
+                // Clear of the switch.
+                .padding(.trailing, 28)
+            }
+            if isOpen {
+                EVSSegmentedControl(
+                    selection: model.binding(\.speed.shape),
+                    options: SpeedShape.allCases.map { (value: $0, title: $0.displayName) })
+                    .padding(.bottom, Theme.Space.x1)
+                // In stops, so that half speed is as far from the middle as double.
+                GradeSlider(
+                    title: "Speed", value: model.binding(\.speed.stops), range: SpeedSettings.stopsRange,
+                    defaultValue: SpeedSettings().stops,
+                    format: { String(format: "%.2f×", pow(2, $0)) })
+                SpeedMarkerRow(title: "Start", marker: .start, time: speed.start, key: "I")
+                SpeedMarkerRow(title: "End", marker: .end, time: speed.end, key: "O")
+                if speed.shape == .custom {
+                    GradeSlider(title: "Ramp in", value: model.binding(\.speed.rampIn), range: 0...100, defaultValue: SpeedSettings().rampIn)
+                    GradeSlider(title: "Ramp out", value: model.binding(\.speed.rampOut), range: 0...100, defaultValue: SpeedSettings().rampOut)
+                    GradeSlider(title: "Easing", value: model.binding(\.speed.easing), range: 0...100, defaultValue: SpeedSettings().easing)
+                }
+                SpeedCurve(speed: speed)
+                    .frame(height: 44)
+                    .padding(.top, Theme.Space.x1)
+                    .accessibilityHidden(true)
+                if let ramp = model.speedRamp {
+                    Note("Plays for \(model.player.timecode(ramp.playedDuration)), from \(model.player.timecode(ramp.duration))")
+                } else if speed.stops == 0 {
+                    Note("At this speed nothing changes")
+                }
+                Note("Drag the markers over the timeline, or press I and O")
+            }
+        }
+        .padding(.horizontal, Theme.Space.x4)
+        .padding(.top, Theme.Space.x1)
+        .padding(.bottom, isOpen ? Theme.Space.x3 : Theme.Space.x1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hairline(.bottom)
+    }
+}
+
+/// One end of the stretch: when it is, and a button that moves it to where the clip is now.
+private struct SpeedMarkerRow: View {
+    @EnvironmentObject private var model: AppModel
+    let title: String
+    let marker: SpeedMarker
+    let time: Double
+    let key: String
+
+    var body: some View {
+        LabeledRow(title) {
+            HStack(spacing: Theme.Space.x2) {
+                Text(model.player.timecode(time))
+                    .font(Theme.Typography.value)
+                    .foregroundStyle(Theme.Palette.textPrimary)
+                Spacer(minLength: 0)
+                Button("Set here") {
+                    model.setSpeedMarker(marker)
+                }
+                .evsButtonStyle(EVSButtonStyle(kind: .secondary, size: .small))
+                .evsTooltip("Move it to where the clip is now  \(key)")
+                .accessibilityLabel("Set the \(title.lowercased()) of the speed ramp here")
+            }
+        }
+    }
+}
+
+/// The speed over the stretch, with a little of the clip on either side: a line that
+/// dips where the clip slows down and rises where it speeds up.
+private struct SpeedCurve: View {
+    let speed: SpeedSettings
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous)
+        Canvas { context, size in
+            // The stretch takes the middle; a seventh of the width on either side is the
+            // clip before and after it.
+            let lead = size.width / 7, span = size.width - lead * 2
+            let mid = size.height / 2, reach = size.height / 2 - 6
+            let top = SpeedSettings.stopsRange.upperBound
+            var normal = Path()
+            normal.move(to: CGPoint(x: 0, y: mid))
+            normal.addLine(to: CGPoint(x: size.width, y: mid))
+            context.stroke(normal, with: .color(Theme.Palette.surfaceRaised), lineWidth: 1)
+            for x in [lead, lead + span] {
+                var edge = Path()
+                edge.move(to: CGPoint(x: x, y: 4))
+                edge.addLine(to: CGPoint(x: x, y: size.height - 4))
+                context.stroke(edge, with: .color(Theme.Palette.surfaceRaised), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+            }
+            var line = Path()
+            line.move(to: CGPoint(x: 0, y: mid))
+            line.addLine(to: CGPoint(x: lead, y: mid))
+            let steps = 96
+            for i in 0...steps {
+                let t = Double(i) / Double(steps)
+                let stops = log2(speed.factor) * speed.weight(t)
+                line.addLine(to: CGPoint(x: lead + span * CGFloat(t), y: mid - reach * CGFloat(stops / top)))
+            }
+            line.addLine(to: CGPoint(x: lead + span, y: mid))
+            line.addLine(to: CGPoint(x: size.width, y: mid))
+            context.stroke(line, with: .color(Theme.Palette.textSecondary), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        }
+        .background(shape.fill(Theme.Palette.raised))
+        .clipShape(shape)
     }
 }
 

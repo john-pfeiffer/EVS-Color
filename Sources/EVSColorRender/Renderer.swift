@@ -89,6 +89,11 @@ public struct FrameOptions {
     /// that changes from frame to frame follows from it, so a frame looks the same in the
     /// viewer and in the exported file.
     public var time: Double?
+    /// Seconds on the clock when this frame is shown, where a change of speed makes that
+    /// another time than `time`. What moves by itself (a shaking camera, dirt, a glitch,
+    /// grain) goes by the clock, so slow motion does not slow it down as well. Nil when
+    /// the clip plays as it was shot.
+    public var played: Double?
     /// Amplitude of the output dither: about one code value of the target.
     public var ditherAmplitude: Float = 1.0 / 1023.0
     /// Grey level around the picture.
@@ -101,7 +106,7 @@ public struct FrameOptions {
 
     /// The time to work out movement from: also for a photo, or a frame whose time is unknown.
     var moment: Double {
-        guard let time, time.isFinite else { return 0 }
+        guard let time = played ?? time, time.isFinite else { return 0 }
         return max(time, 0)
     }
 

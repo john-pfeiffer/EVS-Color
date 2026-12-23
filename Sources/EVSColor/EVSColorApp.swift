@@ -144,6 +144,15 @@ struct EVSColorApp: App {
                 Button("Go to Start") {
                     model.player.seek(to: 0)
                 }
+                Divider()
+                Button("Start Speed Ramp Here  (I)") {
+                    model.setSpeedMarker(.start)
+                }
+                .disabled(!model.player.isLoaded)
+                Button("End Speed Ramp Here  (O)") {
+                    model.setSpeedMarker(.end)
+                }
+                .disabled(!model.player.isLoaded)
             }
             CommandGroup(after: .toolbar) {
                 Button("Zoom to Fit") {

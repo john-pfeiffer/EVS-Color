@@ -211,4 +211,82 @@ final class SpeedRampTests: XCTestCase {
         XCTAssertTrue(run(ramp, []).isEmpty)
         XCTAssertEqual(run(ramp, tone(200, seconds: 0.5)).count, 4000)
     }
+
+    /// Reset leaves the stretch and the switch as they are.
+    func testClearedKeepsTheStretch() {
+        var s = SpeedSettings()
+        s.enabled = true
+        s.start = 1.5
+        s.end = 4
+        s.stops = 2
+        s.shape = .saw
+        s.easing = 10
+        let cleared = s.cleared
+        XCTAssertTrue(cleared.enabled)
+        XCTAssertEqual(cleared.start, 1.5)
+        XCTAssertEqual(cleared.end, 4)
+        XCTAssertEqual(cleared.stops, SpeedSettings().stops)
+        XCTAssertEqual(cleared.shape, SpeedSettings().shape)
+        XCTAssertEqual(cleared.easing, SpeedSettings().easing)
+        XCTAssertEqual(cleared.cleared, cleared)
+    }
+
+    /// As the exporter feeds it: a stereo tone in pieces of a frame's length. The result
+    /// is as long as the ramp says and as loud as the tone was.
+    func testToneInPiecesKeepsItsLengthAndLoudness() {
+        let rate = 48000.0
+        func tone(_ frames: Int) -> [Float] {
+            var out = [Float](repeating: 0, count: frames * 2)
+            for i in 0..<frames {
+                let v = Float(sin(Double(i) / rate * 2 * .pi * 440) * 0.25)
+                out[i * 2] = v
+                out[i * 2 + 1] = v
+            }
+            return out
+        }
+        func run(_ settings: SpeedSettings, seconds: Double) -> (frames: Int, rms: Double, expected: Double) {
+            let ramp = SpeedRamp(settings, duration: seconds)!
+            var resampler = SpeedResampler(ramp: ramp, sampleRate: rate, channels: 2)
+            let source = tone(Int(seconds * rate))
+            var out: [Float] = []
+            var at = 0
+            while at < source.count {
+                let end = min(at + 4000, source.count)
+                out += resampler.process(Array(source[at..<end]))
+                at = end
+            }
+            out += resampler.finish()
+            let sum = out.reduce(0.0) { $0 + Double($1) * Double($1) }
+            return (out.count / 2, (sum / Double(out.count)).squareRoot(), ramp.playedDuration)
+        }
+        var slow = SpeedSettings()
+        slow.enabled = true
+        slow.start = 0.25
+        slow.end = 0.75
+        slow.stops = -1
+        slow.shape = .custom
+        slow.rampIn = 0
+        slow.rampOut = 0
+        let a = run(slow, seconds: 1)
+        XCTAssertEqual(a.frames, 72000)
+        XCTAssertEqual(a.rms, 0.25 / 2.0.squareRoot(), accuracy: 0.004)
+
+        var fast = slow
+        fast.start = 0.5
+        fast.end = 1
+        fast.stops = 1
+        let b = run(fast, seconds: 1.5)
+        XCTAssertEqual(b.frames, 60000)
+        XCTAssertEqual(b.rms, 0.25 / 2.0.squareRoot(), accuracy: 0.004)
+
+        var sine = SpeedSettings()
+        sine.enabled = true
+        sine.start = 0.25
+        sine.end = 1.25
+        sine.stops = -2
+        let c = run(sine, seconds: 1.5)
+        XCTAssertEqual(Double(c.frames), c.expected * rate, accuracy: 2)
+        XCTAssertGreaterThan(c.expected, 2)
+        XCTAssertEqual(c.rms, 0.25 / 2.0.squareRoot(), accuracy: 0.004)
+    }
 }

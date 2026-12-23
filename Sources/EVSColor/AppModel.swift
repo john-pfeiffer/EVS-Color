@@ -47,6 +47,11 @@ struct ToastMessage: Identifiable {
     var action: (() -> Void)?
 }
 
+/// The two ends of the stretch of a clip that changes speed.
+enum SpeedMarker {
+    case start, end
+}
+
 /// Collects file URLs delivered on background queues during a drop.
 private final class DroppedURLs: @unchecked Sendable {
     private let lock = NSLock()
@@ -367,6 +372,21 @@ final class AppModel: ObservableObject {
             player.step(1)
             return true
         default:
+            break
+        }
+        // In and out, as in every editor: the ends of the stretch that changes speed.
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "i":
+            if !event.isARepeat {
+                setSpeedMarker(.start)
+            }
+            return true
+        case "o":
+            if !event.isARepeat {
+                setSpeedMarker(.end)
+            }
+            return true
+        default:
             return false
         }
     }
@@ -556,6 +576,7 @@ final class AppModel: ObservableObject {
                     try await player.load(url: item.url)
                     guard generation == loadGeneration else { return }
                     viewer.showVideo()
+                    syncSpeed()
                 } catch {
                     guard generation == loadGeneration else { return }
                     player.unload()
@@ -586,6 +607,9 @@ final class AppModel: ObservableObject {
         InteractionMeter.shared.noteChange()
         viewer.settings = grade
         syncLUTs()
+        if grade.speed != old.speed {
+            syncSpeed()
+        }
         if let id = selectedMaskID, !grade.masks.contains(where: { $0.id == id }) {
             selectedMaskID = nil
         }
@@ -595,6 +619,79 @@ final class AppModel: ObservableObject {
             cameraDefaults[camera] = grade.input
         }
         scheduleSave()
+    }
+
+    // MARK: - Speed
+
+    /// The shortest stretch of a clip that can change speed, in seconds.
+    static let shortestStretch = 0.1
+
+    /// The clip's change of speed worked out for its length, or nil when it plays as shot.
+    var speedRamp: SpeedRamp? {
+        player.speedRamp
+    }
+
+    /// Tells the player and the viewer how the clip's speed changes.
+    private func syncSpeed() {
+        let ramp = selectedItem?.kind == .video && player.isLoaded ? SpeedRamp(grade.speed, duration: player.duration) : nil
+        if player.speedRamp != ramp {
+            player.speedRamp = ramp
+        }
+        if viewer.speedRamp != ramp {
+            viewer.speedRamp = ramp
+        }
+    }
+
+    /// Switches the change of speed on or off. Switched on without a stretch to work on,
+    /// it gets one: a quarter of the clip, from where the clip is now.
+    func setSpeedOn(_ on: Bool) {
+        let length = player.duration, now = player.currentTime
+        change { g in
+            g.speed.enabled = on
+            guard on, length > 0 else { return }
+            if g.speed.stops == 0 {
+                g.speed.stops = SpeedSettings().stops
+            }
+            if g.speed.end - g.speed.start < min(AppModel.shortestStretch, length) || g.speed.start >= length {
+                let usual = min(max(length / 4, 1), length)
+                g.speed.start = min(max(now, 0), length - usual)
+                g.speed.end = g.speed.start + usual
+            }
+        }
+    }
+
+    /// Moves one end of the stretch that changes speed: to where the clip is now, unless a
+    /// time is given. A marker that is being dragged stops short of the other one; set
+    /// any other way it takes the other along, and switches the change of speed on.
+    func setSpeedMarker(_ marker: SpeedMarker, to time: Double? = nil, dragging: Bool = false) {
+        guard selectedItem?.kind == .video, player.isLoaded, player.duration > 0 else { return }
+        let length = player.duration, gap = min(AppModel.shortestStretch, length)
+        let t = min(max(time ?? player.currentTime, 0), length)
+        change { g in
+            var s = g.speed
+            let was = s.end - s.start
+            // As long as it was, or a quarter of the clip if there was none yet.
+            let usual = was >= gap ? was : min(max(length / 4, 1), length)
+            switch marker {
+            case .start:
+                s.start = max(min(t, (dragging ? s.end : length) - gap), 0)
+                if s.end < s.start + gap {
+                    s.end = min(length, s.start + usual)
+                }
+            case .end:
+                s.end = min(max(t, (dragging ? s.start : 0) + gap), length)
+                if s.start > s.end - gap {
+                    s.start = max(0, s.end - usual)
+                }
+            }
+            if !dragging {
+                s.enabled = true
+                if s.stops == 0 {
+                    s.stops = SpeedSettings().stops
+                }
+            }
+            g.speed = s
+        }
     }
 
     /// Makes an undoable change. While a slider is being dragged the whole drag is one
@@ -689,7 +786,7 @@ final class AppModel: ObservableObject {
     /// lens and speed sections are never pasted: they belong to the footage.
     func paste(_ parts: GradeParts = .all, onto id: UUID? = nil) {
         guard let clipboard else { return }
-        let what = parts == .all ? "the grade" : parts.name.lowercased()
+        let what = parts == .all ? "everything" : "the " + parts.name.lowercased()
         put(clipboard, parts, onto: pasteTargets(for: id), saying: "Pasted \(what) onto")
     }
 

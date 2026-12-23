@@ -64,6 +64,15 @@ public struct SpeedSettings: Codable, Equatable {
     /// True when the clip plays differently for it.
     public var isOn: Bool { enabled && stops != 0 && end > start }
 
+    /// The same stretch, switched on or off as it is, with everything else as it starts out.
+    public var cleared: SpeedSettings {
+        var s = SpeedSettings()
+        s.enabled = enabled
+        s.start = start
+        s.end = end
+        return s
+    }
+
     /// How far along towards the new speed the clip is, 0…1, at `x` of the way through the
     /// stretch (0…1).
     public func weight(_ x: Double) -> Double {

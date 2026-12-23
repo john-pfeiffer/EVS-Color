@@ -74,6 +74,8 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     private var dirty = true
     /// When the frame on screen begins, in seconds from the start of the clip.
     private var frameTime: Double?
+    /// Which frame of the result is on screen, while the clip changes speed somewhere.
+    private var playedFrame: Double?
     private var wasPlaying = false
     /// The moments whose frames were last asked for, and the work of reading them.
     private var echoRequest: [Double] = []
@@ -92,6 +94,12 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
 
     /// When the oldest setting change not yet drawn was made.
     private var settingsChangedAt: CFTimeInterval?
+
+    /// Slow or fast motion over a stretch of the clip. What moves by itself in the picture
+    /// then goes by the clock, as it will in the exported file.
+    var speedRamp: SpeedRamp? {
+        didSet { dirty = dirty || speedRamp != oldValue }
+    }
 
     /// In focus mode a fitted picture goes right to the edges of the screen; in a
     /// window it keeps a margin from the panels around it.
@@ -223,6 +231,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     private func forgetFrames() {
         currentBuffer = nil
         frameTime = nil
+        playedFrame = nil
         cancelEarlierFrames()
         renderer?.forgetEarlierFrames()
     }
@@ -332,6 +341,20 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
                 wasPlaying = player.isPlaying
                 dirty = dirty || settings.echo.isOn
             }
+            // Where the clip changes speed, the result has frames of its own: one of the
+            // clip's is shown for several of them, or passed over. Each is drawn, so that
+            // dust and grain are new on every one, and a paused frame is drawn as the
+            // first of the result's frames that shows it.
+            var shown: Double?
+            if let ramp = speedRamp, let player {
+                let at: Double = player.isPlaying && time.seconds.isFinite ? time.seconds : frameTime ?? 0
+                let clock: Double = ramp.playedTime(forClip: max(at, 0))
+                shown = (clock * max(player.frameRate, 1) - 1e-6).rounded(.up)
+            }
+            if shown != playedFrame {
+                playedFrame = shown
+                dirty = true
+            }
         }
         if histogramPending, now - lastHistogramTime > 0.1 {
             dirty = true
@@ -378,6 +401,9 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         options.holdStill = holdsStill
         if case .video = content {
             options.time = frameTime ?? 0
+            if let playedFrame, let player {
+                options.played = playedFrame / max(player.frameRate, 1)
+            }
         }
         options.ditherAmplitude = 1.0 / 1023.0
         options.background = Float(surround)

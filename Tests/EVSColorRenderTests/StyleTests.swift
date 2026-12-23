@@ -243,10 +243,17 @@ final class StyleTests: XCTestCase {
             var lighter = 0, darker = 0
             var weakest = Float.infinity, strongest: Float = 0
             for y in 0..<h {
-                let qy = (Double(y) + 0.5) / Double(h) - 0.5
-                let x = Int(((m.x + m.angle * (qy - m.y)) / aspect + 0.5) * Double(w))
-                let changes = (max(x - 1, 0)...min(x + 1, w - 1)).map { out[(y * w + $0) * 4] - 0.5 }
-                let most = changes.max { abs($0) < abs($1) } ?? 0
+                let qy: Double = (Double(y) + 0.5) / Double(h) - 0.5
+                let qx: Double = m.x + m.angle * (qy - m.y)
+                let x = Int((qx / aspect + 0.5) * Double(w))
+                // The strongest change on the line or right beside it.
+                var most: Float = 0
+                for near in max(x - 1, 0)...min(x + 1, w - 1) {
+                    let change: Float = out[(y * w + near) * 4] - 0.5
+                    if abs(change) > abs(most) {
+                        most = change
+                    }
+                }
                 if abs(most) > 0.004 {
                     lighter += most > 0 ? 1 : 0
                     darker += most < 0 ? 1 : 0
@@ -302,7 +309,9 @@ final class StyleTests: XCTestCase {
                     $0.film.dust = 100
                     $0.film.size = size
                 }
-                count += stride(from: 0, to: out.count, by: 4).filter { abs(out[$0] - 0.5) > 0.02 }.count
+                for i in stride(from: 0, to: out.count, by: 4) where abs(out[i] - 0.5) > 0.02 {
+                    count += 1
+                }
             }
             return count
         }
@@ -319,7 +328,11 @@ final class StyleTests: XCTestCase {
                     $0.leaks.amount = 60
                     $0.leaks.size = size
                 }
-                sum += stride(from: 0, to: out.count, by: 4).reduce(0) { $0 + out[$1] } / Float(w * h)
+                var total: Float = 0
+                for i in stride(from: 0, to: out.count, by: 4) {
+                    total += out[i]
+                }
+                sum += total / Float(w * h)
             }
             return sum / 5
         }

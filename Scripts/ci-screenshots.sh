@@ -414,6 +414,49 @@ for size in 0 100; do
   capture "5r-tape-and-leaks-size-$size"
   quit_app
 done
+# ---- A change of speed: half speed over the middle of the three-second clip, eased in
+# and out. Its bracket is over the timeline, whose track starts 186 from the left.
+SPEED='"speed": {"enabled": true, "start": 0.75, "end": 2.25, "stops": -1, "shape": "sine"}'
+TRACK_X=186
+TRACK_W=$(( LEFT_W - 276 ))
+MARKER_Y=$(( CUR_H - 136 ))
+seed movie '{"MOVIE": {"input": {"profile": 1}, '"$SPEED"'}}'
+launch -inspectorTab effects
+capture s1-speed-ramp
+# The end marker, at three quarters of the clip, dragged back to the half.
+pointer move $(( TRACK_X + TRACK_W * 3 / 4 )) "$MARKER_Y"
+capture_pointer s2-marker-hover
+pointer down $(( TRACK_X + TRACK_W * 3 / 4 )) "$MARKER_Y"
+pointer dragto $(( TRACK_X + TRACK_W / 2 )) "$MARKER_Y"
+capture_pointer s3-marker-dragging
+pointer up $(( TRACK_X + TRACK_W / 2 )) "$MARKER_Y"
+sleep 2
+press "$KEY_SPACE" 2
+capture s4-playing-through-it
+press "$KEY_SPACE" 1
+quit_app
+SPEED_DRAGGED="$(saved MOVIE speed end)"
+# With no stretch yet: I in the middle of the clip and O at five sixths of it.
+seed movie '{"MOVIE": {"input": {"profile": 1}}}'
+launch -inspectorTab effects
+pointer click $(( TRACK_X + TRACK_W / 2 )) $(( CUR_H - 122 ))
+sleep 1
+press 'tell application "System Events" to keystroke "i"' 1
+capture s5-start-set-with-i
+pointer click $(( TRACK_X + TRACK_W * 5 / 6 )) $(( CUR_H - 122 ))
+sleep 1
+press 'tell application "System Events" to keystroke "o"' 2
+capture s6-end-set-with-o
+quit_app
+SPEED_KEYS="$(saved MOVIE speed start) to $(saved MOVIE speed end), enabled $(saved MOVIE speed enabled)"
+# The custom shape, here speeding up, with film dirt that keeps its own pace.
+seed movie '{"MOVIE": {"input": {"profile": 1}, "film": {"dust": 80},
+  "speed": {"enabled": true, "start": 0.5, "end": 2.5, "stops": 1.5, "shape": "custom", "rampIn": 40, "rampOut": 20}}}'
+launch -inspectorTab effects
+capture s7-custom-shape
+quit_app
+echo "::notice title=Speed ramp::end marker dragged from 2.25 s to the middle: $SPEED_DRAGGED (expected about 1.5); I in the middle and O at five sixths: $SPEED_KEYS (expected about 1.5 to 2.5, True)"
+
 # With a mask selected the camera rests, so the picture is as it would be without a shake.
 seed movie '{"MOVIE": {"input": {"profile": 1}, "shake": {"amount": 100},
   "masks": [{"id": "'"$MASK_ID"'", "name": "Radial 1", "shape": "radial", "centerX": 0.6, "centerY": 0.3, "radiusX": 0.2, "radiusY": 0.25, "exposure": -1}]},
@@ -472,7 +515,7 @@ export_through_ui() {
   capture "$name-save-panel"
   press "$KEY_RETURN" 1
   capture "$name-running"
-  sleep 5
+  sleep "${3:-5}"
   capture "$name-done"
   quit_app
   local found
@@ -485,6 +528,11 @@ export_through_ui() {
     echo "::warning title=Export through the interface::$file was not written"
   fi
 }
+
+# With a change of speed first: the file is longer, and its sound is written again.
+seed movie '{"MOVIE": {"input": {"profile": 1}, '"$SPEED"'}}'
+export_through_ui 7s-speed-export "sample-flog graded.mov" 9
+mv "$OUT/sample-flog graded.mov" "$OUT/sample-flog speed ramp.mov" 2>/dev/null
 
 seed movie "$VIDEO_GRADE"
 export_through_ui 7-video-export "sample-flog graded.mov"
