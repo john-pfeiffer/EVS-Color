@@ -455,6 +455,16 @@ seed movie '{"MOVIE": {"input": {"profile": 1}, "film": {"dust": 80},
 launch -inspectorTab effects
 capture s7-custom-shape
 quit_app
+# At an eighth of the speed over nearly all of the clip, the viewer plays it that slowly:
+# a few seconds of playing get it less than a second into the clip.
+seed movie '{"MOVIE": {"input": {"profile": 1},
+  "speed": {"enabled": true, "start": 0.2, "end": 2.8, "stops": -3, "shape": "custom", "rampIn": 0, "rampOut": 0}}}'
+launch -inspectorTab effects
+press "$KEY_SPACE" 2
+capture s8-playing-at-an-eighth
+press "$KEY_SPACE" 1
+capture s9-where-it-got-to
+quit_app
 echo "::notice title=Speed ramp::end marker dragged from 2.25 s to the middle: $SPEED_DRAGGED (expected about 1.5); I in the middle and O at five sixths: $SPEED_KEYS (expected about 1.5 to 2.5, True)"
 
 # With a mask selected the camera rests, so the picture is as it would be without a shake.

@@ -604,7 +604,7 @@ private struct SpeedSection: View {
                     GradeSlider(title: "Easing", value: model.binding(\.speed.easing), range: 0...100, defaultValue: SpeedSettings().easing)
                 }
                 SpeedCurve(speed: speed)
-                    .frame(height: 44)
+                    .frame(height: 52)
                     .padding(.top, Theme.Space.x1)
                     .accessibilityHidden(true)
                 if let ramp = model.speedRamp {
@@ -661,7 +661,10 @@ private struct SpeedCurve: View {
             // clip before and after it.
             let lead = size.width / 7, span = size.width - lead * 2
             let mid = size.height / 2, reach = size.height / 2 - 6
-            let top = SpeedSettings.stopsRange.upperBound
+            // A small change of speed is drawn larger than it is, so that its shape can
+            // be read: twice as fast is more than half the way up to eight times.
+            let most = abs(log2(speed.factor)), top = SpeedSettings.stopsRange.upperBound
+            let scale: Double = most > 0 ? (min(most / top, 1)).squareRoot() / most : 0
             var normal = Path()
             normal.move(to: CGPoint(x: 0, y: mid))
             normal.addLine(to: CGPoint(x: size.width, y: mid))
@@ -678,11 +681,15 @@ private struct SpeedCurve: View {
             let steps = 96
             for i in 0...steps {
                 let t = Double(i) / Double(steps)
-                let stops = log2(speed.factor) * speed.weight(t)
-                line.addLine(to: CGPoint(x: lead + span * CGFloat(t), y: mid - reach * CGFloat(stops / top)))
+                let stops: Double = log2(speed.factor) * speed.weight(t)
+                let up = reach * CGFloat(stops * scale)
+                line.addLine(to: CGPoint(x: lead + span * CGFloat(t), y: mid - up))
             }
             line.addLine(to: CGPoint(x: lead + span, y: mid))
             line.addLine(to: CGPoint(x: size.width, y: mid))
+            // Filled towards the normal speed, which shows at a glance whether it is
+            // slower or faster.
+            context.fill(line, with: .color(Theme.Palette.textSecondary.opacity(0.14)))
             context.stroke(line, with: .color(Theme.Palette.textSecondary), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
         }
         .background(shape.fill(Theme.Palette.raised))
