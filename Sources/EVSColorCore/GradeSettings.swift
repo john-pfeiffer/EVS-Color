@@ -206,8 +206,217 @@ public struct LookSettings: Codable, Equatable {
     }
 }
 
-public struct GlowSettings: Codable, Equatable {
-    /// 0…100; 0 switches the effect (and its render passes) off.
+/// What every effect has in common.
+///
+/// An effect whose amount is 0 does nothing, so it counts as off, which is how a fresh
+/// grade starts out. Switching an effect off by hand leaves its settings as they are.
+public protocol EffectSettings: Codable, Equatable {
+    var enabled: Bool { get set }
+    var amount: Double { get set }
+    init()
+    /// How the effect looks when it is first switched on.
+    static var starting: Self { get }
+}
+
+extension EffectSettings {
+    init(amount: Double) {
+        self.init()
+        self.amount = amount
+    }
+
+    /// True when the effect changes the picture.
+    public var isOn: Bool { enabled && amount != 0 }
+
+    /// Switches the effect on or off, with something to see if its amount was nothing.
+    public mutating func setOn(_ on: Bool) {
+        if on, amount == 0 {
+            amount = Self.starting.amount
+        }
+        enabled = on
+    }
+}
+
+public enum BlurStyle: String, Codable, CaseIterable, Identifiable {
+    /// Streaks towards and away from a point, like zooming the lens during the exposure.
+    case zoom
+    /// Streaks around a point.
+    case spin
+    /// Streaks along a line, like panning past the subject.
+    case directional
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .zoom: return "Zoom"
+        case .spin: return "Spin"
+        case .directional: return "Directional"
+        }
+    }
+
+    /// Zoom and spin turn around a point in the picture.
+    public var hasCenter: Bool { self != .directional }
+}
+
+/// Movement smeared over the exposure.
+public struct BlurSettings: EffectSettings {
+    public var enabled = true
+    public var style = BlurStyle.zoom
+    /// 0…100: how far the picture moves during the exposure.
+    public var amount: Double = 0
+    /// Degrees, −90…90, for the directional blur: 0 is level, positive rises to the right.
+    public var angle: Double = 0
+    /// The still point of the zoom and spin blurs, (0, 0) top-left to (1, 1) bottom-right.
+    public var centerX: Double = 0.5
+    public var centerY: Double = 0.5
+
+    public init() {}
+
+    public static let starting = BlurSettings(amount: 35)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = BlurSettings()
+        enabled = c.value(.enabled, d.enabled)
+        style = c.value(.style, d.style)
+        amount = c.value(.amount, d.amount)
+        angle = c.value(.angle, d.angle)
+        centerX = c.value(.centerX, d.centerX)
+        centerY = c.value(.centerY, d.centerY)
+    }
+
+    /// How far the picture moves in all: the logarithm of the zoom, the angle of the spin
+    /// in radians, or a distance in picture heights.
+    public var travel: Double {
+        let a = pow(min(max(amount / 100, 0), 1), 1.5)
+        switch style {
+        case .zoom: return a * 0.55
+        case .spin: return a * 0.6
+        case .directional: return a * 0.4
+        }
+    }
+}
+
+/// Earlier frames of the clip, seen through the current one.
+public struct EchoSettings: EffectSettings {
+    public static let maxCopies = 6
+
+    public var enabled = true
+    /// 0…100: how strongly the earlier frames show.
+    public var amount: Double = 0
+    /// 0…100: the time between one copy and the next.
+    public var spacing: Double = 35
+    public var copies: Double = 4
+
+    public init() {}
+
+    public static let starting = EchoSettings(amount: 60)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = EchoSettings()
+        enabled = c.value(.enabled, d.enabled)
+        amount = c.value(.amount, d.amount)
+        spacing = c.value(.spacing, d.spacing)
+        copies = c.value(.copies, d.copies)
+    }
+
+    public var copyCount: Int { min(max(Int(copies.rounded()), 1), EchoSettings.maxCopies) }
+
+    /// Seconds from one copy to the next.
+    public var interval: Double { 0.03 + min(max(spacing / 100, 0), 1) * 0.22 }
+
+    /// Weight of each copy against a current frame of weight 1, newest first. Together
+    /// they come to 1.4 at most, so the current frame always shows clearest.
+    public var weights: [Double] {
+        let a = min(max(amount / 100, 0), 1)
+        let fading = (0..<copyCount).map { pow(0.6 + 0.25 * a, Double($0)) }
+        let total = fading.reduce(0, +)
+        return fading.map { $0 / total * 1.4 * a }
+    }
+}
+
+/// Light scattered over the whole picture, as a diffusion filter on the lens does.
+public struct HazeSettings: EffectSettings {
+    public var enabled = true
+    /// 0…100: how much of the light is scattered.
+    public var amount: Double = 0
+    /// 0…100: how far it goes.
+    public var size: Double = 60
+
+    public init() {}
+
+    public static let starting = HazeSettings(amount: 40)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = HazeSettings()
+        enabled = c.value(.enabled, d.enabled)
+        amount = c.value(.amount, d.amount)
+        size = c.value(.size, d.size)
+    }
+}
+
+public enum ColorSplitStyle: String, Codable, CaseIterable, Identifiable {
+    /// The colours part more the further they are from the centre, as in a lens.
+    case lens
+    /// The colours part sideways by the same amount everywhere.
+    case sideways
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .lens: return "From the centre"
+        case .sideways: return "Sideways"
+        }
+    }
+}
+
+public struct ColorSplitSettings: EffectSettings {
+    public var enabled = true
+    public var style = ColorSplitStyle.lens
+    /// 0…100: how far red and blue end up from each other.
+    public var amount: Double = 0
+
+    public init() {}
+
+    public static let starting = ColorSplitSettings(amount: 35)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ColorSplitSettings()
+        enabled = c.value(.enabled, d.enabled)
+        style = c.value(.style, d.style)
+        amount = c.value(.amount, d.amount)
+    }
+}
+
+/// The noise of a camera sensor pushed to a high ISO.
+public struct NoiseSettings: EffectSettings {
+    public var enabled = true
+    public var amount: Double = 0
+    public var size: Double = 25
+    /// 0…100: 0 is noise in brightness only.
+    public var color: Double = 50
+
+    public init() {}
+
+    public static let starting = NoiseSettings(amount: 35)
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = NoiseSettings()
+        enabled = c.value(.enabled, d.enabled)
+        amount = c.value(.amount, d.amount)
+        size = c.value(.size, d.size)
+        color = c.value(.color, d.color)
+    }
+}
+
+public struct GlowSettings: EffectSettings {
+    public var enabled = true
+    /// 0…100.
     public var amount: Double = 0
     /// 0…100: how bright a pixel must be before it glows.
     public var threshold: Double = 60
@@ -216,16 +425,20 @@ public struct GlowSettings: Codable, Equatable {
 
     public init() {}
 
+    public static let starting = GlowSettings(amount: 40)
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = GlowSettings()
+        enabled = c.value(.enabled, d.enabled)
         amount = c.value(.amount, d.amount)
         threshold = c.value(.threshold, d.threshold)
         radius = c.value(.radius, d.radius)
     }
 }
 
-public struct BlurVignetteSettings: Codable, Equatable {
+public struct BlurVignetteSettings: EffectSettings {
+    public var enabled = true
     /// 0…100: blur strength at the edge of the frame.
     public var amount: Double = 0
     /// 0…100: how large the sharp centre is.
@@ -235,16 +448,20 @@ public struct BlurVignetteSettings: Codable, Equatable {
 
     public init() {}
 
+    public static let starting = BlurVignetteSettings(amount: 50)
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = BlurVignetteSettings()
+        enabled = c.value(.enabled, d.enabled)
         amount = c.value(.amount, d.amount)
         size = c.value(.size, d.size)
         feather = c.value(.feather, d.feather)
     }
 }
 
-public struct VignetteSettings: Codable, Equatable {
+public struct VignetteSettings: EffectSettings {
+    public var enabled = true
     /// −100…100: positive darkens the edges, negative lightens them.
     public var amount: Double = 0
     public var size: Double = 50
@@ -252,24 +469,31 @@ public struct VignetteSettings: Codable, Equatable {
 
     public init() {}
 
+    public static let starting = VignetteSettings(amount: 30)
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = VignetteSettings()
+        enabled = c.value(.enabled, d.enabled)
         amount = c.value(.amount, d.amount)
         size = c.value(.size, d.size)
         feather = c.value(.feather, d.feather)
     }
 }
 
-public struct GrainSettings: Codable, Equatable {
+public struct GrainSettings: EffectSettings {
+    public var enabled = true
     public var amount: Double = 0
     public var size: Double = 30
 
     public init() {}
 
+    public static let starting = GrainSettings(amount: 35)
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = GrainSettings()
+        enabled = c.value(.enabled, d.enabled)
         amount = c.value(.amount, d.amount)
         size = c.value(.size, d.size)
     }
@@ -378,9 +602,14 @@ public struct GradeSettings: Codable, Equatable {
     public var basic = BasicSettings()
     public var wheels = WheelSettings()
     public var look = LookSettings()
+    public var blur = BlurSettings()
+    public var echo = EchoSettings()
     public var glow = GlowSettings()
+    public var haze = HazeSettings()
     public var blurVignette = BlurVignetteSettings()
     public var vignette = VignetteSettings()
+    public var colorSplit = ColorSplitSettings()
+    public var noise = NoiseSettings()
     public var grain = GrainSettings()
     public var masks: [MaskLayer] = []
 
@@ -394,9 +623,14 @@ public struct GradeSettings: Codable, Equatable {
         basic = c.value(.basic, BasicSettings())
         wheels = c.value(.wheels, WheelSettings())
         look = c.value(.look, LookSettings())
+        blur = c.value(.blur, BlurSettings())
+        echo = c.value(.echo, EchoSettings())
         glow = c.value(.glow, GlowSettings())
+        haze = c.value(.haze, HazeSettings())
         blurVignette = c.value(.blurVignette, BlurVignetteSettings())
         vignette = c.value(.vignette, VignetteSettings())
+        colorSplit = c.value(.colorSplit, ColorSplitSettings())
+        noise = c.value(.noise, NoiseSettings())
         grain = c.value(.grain, GrainSettings())
         masks = c.value(.masks, [])
     }

@@ -118,8 +118,8 @@ final class AppModel: ObservableObject {
     }
 
     /// The page of the inspector that is open. A mask is outlined and can be dragged in
-    /// the viewer only while the Masks page is open, so it never gets in the way of
-    /// judging the picture.
+    /// the viewer only while the Masks page is open, and the centre of a blur only on the
+    /// Effects page, so they never get in the way of judging the picture.
     @Published var inspectorTab = InspectorTab(rawValue: UserDefaults.standard.string(forKey: "inspectorTab") ?? "") ?? .grade {
         didSet {
             guard inspectorTab != oldValue else { return }
@@ -226,6 +226,12 @@ final class AppModel: ObservableObject {
     /// dragged in the viewer.
     var editableMask: MaskLayer? {
         inspectorTab == .masks && isInspectorInView ? selectedMask : nil
+    }
+
+    /// The centre of a zoom or spin blur while the Effects page is open and in view.
+    var editableBlurCenter: MaskPoint? {
+        guard inspectorTab == .effects, isInspectorInView, grade.blur.isOn, grade.blur.style.hasCenter else { return nil }
+        return MaskPoint(x: grade.blur.centerX, y: grade.blur.centerY)
     }
 
     // MARK: - Focus mode
@@ -553,6 +559,11 @@ final class AppModel: ObservableObject {
             pushUndo(grade)
         }
         grade = next
+    }
+
+    /// A slider or a handle is being dragged.
+    var isInteracting: Bool {
+        interactionStart != nil
     }
 
     func beginInteraction() {

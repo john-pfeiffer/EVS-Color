@@ -101,6 +101,26 @@ func fillBars(_ buffer: CVPixelBuffer) {
     PixelBufferTextureCache.tagRec709(buffer)
 }
 
+/// Fills a 10-bit biplanar buffer with dark grey and one bright column, 16 wide, that
+/// moves 8 pixels to the right every frame.
+func fillMovingColumn(_ buffer: CVPixelBuffer, frame: Int) {
+    CVPixelBufferLockBaseAddress(buffer, [])
+    defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+    for plane in 0..<2 {
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane) else { continue }
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane)
+        let w = CVPixelBufferGetWidthOfPlane(buffer, plane) * (plane + 1), h = CVPixelBufferGetHeightOfPlane(buffer, plane)
+        for y in 0..<h {
+            let row = (base + y * stride).assumingMemoryBound(to: UInt16.self)
+            for x in 0..<w {
+                let lit = x >= frame * 8 && x < frame * 8 + 16
+                row[x] = UInt16((plane == 1 ? 512 : lit ? 800 : 200) << 6)
+            }
+        }
+    }
+    PixelBufferTextureCache.tagRec709(buffer)
+}
+
 enum TestAudio {
     case none
     /// Uncompressed 16-bit PCM, as the X-T4 records.
@@ -157,7 +177,8 @@ func makeToneBuffer(startSample: Int, count: Int, sampleRate: Double = 48000) th
 /// Writes a short 10-bit ProRes clip of colour bars, optionally with a tone as audio,
 /// and returns its URL.
 func makeTestMovie(width: Int = 320, height: Int = 180, frames: Int = 12, transform: CGAffineTransform = .identity,
-                   audio: TestAudio = .none, name: String = "evs-test-source") throws -> URL {
+                   audio: TestAudio = .none, name: String = "evs-test-source",
+                   fill: (CVPixelBuffer, Int) -> Void = { buffer, _ in fillBars(buffer) }) throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString).mov")
     let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
     let settings: [String: Any] = [
@@ -224,7 +245,7 @@ func makeTestMovie(width: Int = 320, height: Int = 180, frames: Int = 12, transf
                 width: width, height: height, pixelFormat: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange) else {
                 throw VideoExportError.cannotWrite("test buffer")
             }
-            fillBars(buffer)
+            fill(buffer, frame)
             guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 24)) else {
                 throw writer.error ?? VideoExportError.cannotWrite("test frame")
             }
@@ -306,13 +327,13 @@ struct DecodedMovie {
     var width: Int
     var height: Int
     var frameCount: Int
-    /// R′G′B′ of the first frame, RGBA floats, top row first.
+    /// R′G′B′ of the first frame, or of the one asked for, RGBA floats, top row first.
     var firstFrame: [Float]
 }
 
-/// Decodes a movie with AVFoundation and converts its first frame to R′G′B′ on the CPU,
+/// Decodes a movie with AVFoundation and converts one of its frames to R′G′B′ on the CPU,
 /// independently of the renderer.
-func decodeMovie(_ url: URL) async throws -> DecodedMovie {
+func decodeMovie(_ url: URL, frame wanted: Int = 0) async throws -> DecodedMovie {
     let asset = AVURLAsset(url: url)
     guard let track = try await asset.loadTracks(withMediaType: .video).first else {
         throw VideoExportError.noVideoTrack
@@ -328,7 +349,7 @@ func decodeMovie(_ url: URL) async throws -> DecodedMovie {
     var width = 0, height = 0
     while let sample = output.copyNextSampleBuffer() {
         guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
-        if count == 0 {
+        if count == wanted {
             width = CVPixelBufferGetWidth(buffer)
             height = CVPixelBufferGetHeight(buffer)
             let rows = YCbCr.toRGBRows(matrix: PixelBufferTextureCache.matrix(of: buffer), bitDepth: 10, containerBits: 16, fullRange: false)

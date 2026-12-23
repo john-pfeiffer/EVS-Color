@@ -49,7 +49,10 @@ The window has the picture on the left and the controls on the right, in three t
    controls. The rest (contrast, highlights, shadows, whites, blacks, saturation,
    vibrance, colour wheels) shape the converted picture.
 5. **Look.** Add a creative `.cube` LUT and set how strongly it applies.
-6. **Effects.** Glow, blur vignette, vignette and grain, on the Effects tab.
+6. **Effects.** On the Effects tab, each with its own switch: blur (zoom, spin or
+   directional), echo, glow, haze, colour split, blur vignette, vignette, noise and grain.
+   Switching one off keeps its settings, so you can compare. More on them
+   [below](#the-effects).
 7. **Masks.** On the Masks tab, add a radial, linear-gradient or brightness-range
    mask, drag its handles in the viewer, and give it its own exposure, contrast,
    saturation, temperature and tint. Up to eight per file. The mask's outline shows
@@ -131,6 +134,26 @@ LUTs you import are copied into the app's library and stay available. Dropping a
 - The lens model is the same for every GoPro and is made for the built-in lens, not for
   the Max Lens Mod.
 - Masks are placed on the straightened picture, so set the lens before drawing them.
+
+## The effects
+
+Every effect is worked out from the picture itself, frame by frame, and what the viewer
+shows is what the export writes.
+
+- **Blur.** *Zoom* streaks towards and away from a point and *Spin* around it: drag the
+  ring on the picture to place that point. *Directional* streaks along a line at the angle
+  you set. Bright parts stay bright as they smear, as in a long exposure.
+- **Echo** (video only). Earlier frames trail behind whatever moves; what stands still
+  stays as it is. *Spacing* is the time between the copies.
+- **Haze.** Spreads part of the light over the picture, like a diffusion filter on the
+  lens. Glow only spreads the highlights.
+- **Colour split.** Parts the colours in a smooth spread: growing towards the edges, like
+  a lens does, or sideways across the whole picture.
+- **Noise and grain.** Noise is a camera's: strongest in the shadows, partly coloured and
+  new on every frame. Grain is film's.
+
+Several effects at once take longer to export, and at 100% zoom on 5.3K video the preview
+may not keep up with the clip.
 
 ## The interface
 

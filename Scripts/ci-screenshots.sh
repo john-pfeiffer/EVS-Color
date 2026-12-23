@@ -181,6 +181,7 @@ KEY_EXPORT='tell application "System Events" to keystroke "e" using command down
 KEY_RETURN='tell application "System Events" to key code 36'
 KEY_ESCAPE='tell application "System Events" to key code 53'
 KEY_DOWN='tell application "System Events" to key code 125'
+KEY_RIGHT='tell application "System Events" to key code 124'
 
 launch() {
   open "$APP" --args -ApplePersistenceIgnoreState YES "$@"
@@ -296,6 +297,49 @@ seed photo "$PHOTO_GRADE"
 launch -inspectorTab effects
 capture 5-photo-effects
 quit_app
+# Zoom blur: drag its centre on the picture, then switch it off and on again with the
+# switch in its row, which is the first on the page.
+seed photo '{"PHOTO": {"blur": {"amount": 45}, "vignette": {"amount": 40, "enabled": false}}}'
+launch -inspectorTab effects
+CENTER_X=$(( 24 + IMAGE_W / 2 ))
+CENTER_Y=$(( 44 + (CUR_H - 188) / 2 ))
+pointer move "$CENTER_X" "$CENTER_Y"
+capture_pointer 5b-blur-zoom
+pointer down "$CENTER_X" "$CENTER_Y"
+pointer dragto $(( CENTER_X + IMAGE_W / 5 )) $(( CENTER_Y - IMAGE_H / 5 ))
+pointer up $(( CENTER_X + IMAGE_W / 5 )) $(( CENTER_Y - IMAGE_H / 5 ))
+sleep 2
+capture 5c-blur-centre-moved
+EFFECT_CENTER="$(saved PHOTO blur centerX), $(saved PHOTO blur centerY)"
+pointer click $(( CUR_W - 30 )) 162
+sleep 2
+capture 5d-blur-switched-off
+EFFECT_OFF="$(saved PHOTO blur enabled) with amount $(saved PHOTO blur amount)"
+pointer click $(( CUR_W - 30 )) 162
+sleep 2
+EFFECT_ON="$(saved PHOTO blur enabled) with amount $(saved PHOTO blur amount)"
+quit_app
+seed photo '{"PHOTO": {"blur": {"amount": 40, "style": "spin"}, "haze": {"amount": 60}}}'
+launch -inspectorTab effects
+capture 5e-spin-and-haze
+quit_app
+seed photo '{"PHOTO": {"colorSplit": {"amount": 80}, "noise": {"amount": 60}}}'
+launch -inspectorTab effects
+capture 5f-split-and-noise
+quit_app
+# Echo: jump to the middle of the clip, where the earlier frames have to be read from the
+# file, and step on by one.
+seed movie '{"MOVIE": {"input": {"profile": 1}, "echo": {"amount": 100, "spacing": 100, "copies": 4}}}'
+launch -inspectorTab effects
+pointer click $(( (180 + LEFT_W - 84) / 2 )) $(( CUR_H - 122 ))
+sleep 2
+capture 5g-echo-after-a-jump
+press "$KEY_RIGHT" 2
+capture 5h-echo-one-frame-on
+press "$KEY_SPACE" 2
+capture 5i-echo-playing
+quit_app
+echo "::notice title=Effects::blur centre 0.5, 0.5 -> $EFFECT_CENTER (expected about 0.7, 0.3); its switch: $EFFECT_OFF (expected False, 45), then $EFFECT_ON (expected True, 45); $(grep -c 'echo: [1-9][0-9]* earlier frames read' "$OUT/window.log") times earlier frames were read for the echo (expected 2)"
 
 launch -inspectorTab masks
 capture 6-photo-masks
@@ -411,7 +455,6 @@ quit_app
 # to control and each shows where focus is; the arrow keys move a focused slider.
 KEY_TAB='tell application "System Events" to key code 48'
 KEY_BACKTAB='tell application "System Events" to key code 48 using shift down'
-KEY_RIGHT='tell application "System Events" to key code 124'
 capture_small() {
   screencapture -x -t jpg "$OUT/$1.jpg" || echo "note: screencapture failed for $1"
 }
@@ -514,6 +557,16 @@ quit_app
 seed photo '{"PHOTO": {"lens": {"mode": "hyperView"}}}'
 launch -inspectorTab grade
 speed_drag "$ZOOM_Y"
+quit_app
+# And with the heaviest effects on, on a photo and on a video.
+HEAVY='"blur": {"amount": 60}, "haze": {"amount": 50}, "glow": {"amount": 40}, "colorSplit": {"amount": 50}, "noise": {"amount": 40}'
+seed photo '{"PHOTO": {'"$HEAVY"'}}'
+launch -inspectorTab grade
+speed_drag
+quit_app
+seed movie '{"MOVIE": {"input": {"profile": 1}, "echo": {"amount": 60}, '"$HEAVY"'}}'
+launch -inspectorTab grade
+speed_drag
 quit_app
 
 # ---- On the press: a menu opens and a thumbnail is chosen as the mouse button goes down,
@@ -678,8 +731,8 @@ quit_app
 sleep 2
 kill "$LOG_STREAM" 2>/dev/null
 # GitHub shows only ten notices from one step, so the app's own figures share two.
-# The four timed drags are the only ones with this many steps, and come in this order.
-SPEED_LABELS=("photo" "video" "photo with the grain switched off" "lens zoom on a photo")
+# The timed drags are the only ones with this many steps, and come in this order.
+SPEED_LABELS=("photo" "video" "photo with the grain switched off" "lens zoom on a photo" "photo with five effects" "video with six effects")
 SPEED_INDEX=0
 SPEED=""
 while read -r line; do

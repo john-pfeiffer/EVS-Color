@@ -292,36 +292,168 @@ private struct EffectsPage: View {
     @EnvironmentObject private var gradeChanges: GradeChanges
 
     var body: some View {
-        let grade = model.grade
+        let isVideo = model.selectedItem?.kind != .photo
         VStack(spacing: 0) {
-            InspectorSection("Glow", isModified: grade.glow != GlowSettings(), onReset: {
-                model.change { $0.glow = GlowSettings() }
-            }) {
-                GradeSlider(title: "Amount", value: model.binding(\.glow.amount), range: 0...100)
+            EffectSection("Blur", \.blur) {
+                EVSSegmentedControl(
+                    selection: model.binding(\.blur.style),
+                    options: BlurStyle.allCases.map { (value: $0, title: $0.displayName) })
+                    .padding(.bottom, Theme.Space.x1)
+                AmountSlider(\.blur)
+                // Settings that do not apply to the style stay in place, unavailable.
+                GradeSlider(title: "Angle", value: model.binding(\.blur.angle), range: -90...90)
+                    .disabled(model.grade.blur.style.hasCenter)
+                Note(model.grade.blur.style.hasCenter ? "Drag the ring on the picture to move the centre" : "Streaks along one line")
+            }
+            EffectSection("Echo", \.echo, unavailable: isVideo ? nil : "Video only") {
+                AmountSlider(\.echo)
+                GradeSlider(title: "Spacing", value: model.binding(\.echo.spacing), range: 0...100, defaultValue: EchoSettings.starting.spacing)
+                GradeSlider(title: "Copies", value: model.binding(\.echo.copies), range: 1...Double(EchoSettings.maxCopies), defaultValue: EchoSettings.starting.copies)
+            }
+            EffectSection("Glow", \.glow) {
+                AmountSlider(\.glow)
                 GradeSlider(title: "Threshold", value: model.binding(\.glow.threshold), range: 0...100, defaultValue: 60)
                 GradeSlider(title: "Radius", value: model.binding(\.glow.radius), range: 0...100, defaultValue: 50)
             }
-            InspectorSection("Blur vignette", isModified: grade.blurVignette != BlurVignetteSettings(), onReset: {
-                model.change { $0.blurVignette = BlurVignetteSettings() }
-            }) {
-                GradeSlider(title: "Amount", value: model.binding(\.blurVignette.amount), range: 0...100)
+            EffectSection("Haze", \.haze) {
+                AmountSlider(\.haze)
+                GradeSlider(title: "Size", value: model.binding(\.haze.size), range: 0...100, defaultValue: HazeSettings.starting.size)
+            }
+            EffectSection("Colour split", \.colorSplit) {
+                EVSSegmentedControl(
+                    selection: model.binding(\.colorSplit.style),
+                    options: ColorSplitStyle.allCases.map { (value: $0, title: $0.displayName) })
+                    .padding(.bottom, Theme.Space.x1)
+                AmountSlider(\.colorSplit)
+            }
+            EffectSection("Blur vignette", \.blurVignette) {
+                AmountSlider(\.blurVignette)
                 GradeSlider(title: "Size", value: model.binding(\.blurVignette.size), range: 0...100, defaultValue: 50)
                 GradeSlider(title: "Feather", value: model.binding(\.blurVignette.feather), range: 0...100, defaultValue: 50)
             }
-            InspectorSection("Vignette", isModified: grade.vignette != VignetteSettings(), onReset: {
-                model.change { $0.vignette = VignetteSettings() }
-            }) {
-                GradeSlider(title: "Amount", value: model.binding(\.vignette.amount))
+            EffectSection("Vignette", \.vignette) {
+                AmountSlider(\.vignette, range: -100...100)
                 GradeSlider(title: "Size", value: model.binding(\.vignette.size), range: 0...100, defaultValue: 50)
                 GradeSlider(title: "Feather", value: model.binding(\.vignette.feather), range: 0...100, defaultValue: 50)
             }
-            InspectorSection("Grain", isModified: grade.grain != GrainSettings(), onReset: {
-                model.change { $0.grain = GrainSettings() }
-            }) {
-                GradeSlider(title: "Amount", value: model.binding(\.grain.amount), range: 0...100)
+            EffectSection("Noise", \.noise) {
+                AmountSlider(\.noise)
+                GradeSlider(title: "Size", value: model.binding(\.noise.size), range: 0...100, defaultValue: NoiseSettings.starting.size)
+                GradeSlider(title: "Colour", value: model.binding(\.noise.color), range: 0...100, defaultValue: NoiseSettings.starting.color)
+            }
+            EffectSection("Grain", \.grain) {
+                AmountSlider(\.grain)
                 GradeSlider(title: "Size", value: model.binding(\.grain.size), range: 0...100, defaultValue: 30)
             }
         }
+        // Which rows are open belongs to the file they were opened for.
+        .id(model.selectedID)
+    }
+}
+
+/// One effect: a row with a switch, and its settings underneath while it is on. Switching
+/// it off keeps the settings, to compare with and without.
+private struct EffectSection<Effect: EffectSettings, Content: View>: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
+    let title: String
+    let effect: WritableKeyPath<GradeSettings, Effect>
+    /// Why the effect cannot be used on this file.
+    let unavailable: String?
+    private let content: () -> Content
+    /// Dragging Amount down to nothing must not pull the slider out from under the pointer.
+    @State private var staysOpen = false
+
+    init(_ title: String, _ effect: WritableKeyPath<GradeSettings, Effect>, unavailable: String? = nil,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.effect = effect
+        self.unavailable = unavailable
+        self.content = content
+    }
+
+    var body: some View {
+        let value = model.grade[keyPath: effect]
+        let isOpen = unavailable == nil && (value.isOn || value.enabled && staysOpen)
+        VStack(alignment: .leading, spacing: Theme.Space.x1) {
+            Toggle(isOn: Binding(
+                get: { unavailable == nil && value.isOn },
+                set: { on in model.change { $0[keyPath: effect].setOn(on) } }
+            )) {
+                Text(title)
+                    .font(Theme.Typography.labelStrong)
+                    .foregroundStyle(unavailable == nil ? Theme.Palette.textPrimary : Theme.Palette.textDisabled)
+            }
+            .toggleStyle(EVSSwitchStyle())
+            .disabled(unavailable != nil)
+            .frame(height: Theme.Size.control)
+            .overlay(alignment: .trailing) {
+                Group {
+                    if let unavailable {
+                        Text(unavailable)
+                            .font(Theme.Typography.small)
+                            .foregroundStyle(Theme.Palette.textQuiet)
+                            .padding(.trailing, Theme.Space.x2)
+                    } else if isOpen {
+                        Button("Reset") {
+                            model.change { $0[keyPath: effect] = .starting }
+                        }
+                        .evsButtonStyle(EVSButtonStyle(kind: .quiet, size: .small))
+                        .disabled(value == .starting)
+                        .accessibilityLabel("Reset \(title)")
+                    }
+                }
+                // Clear of the switch.
+                .padding(.trailing, 28)
+            }
+            if isOpen {
+                content()
+            }
+        }
+        .padding(.horizontal, Theme.Space.x4)
+        .padding(.top, Theme.Space.x1)
+        .padding(.bottom, isOpen ? Theme.Space.x3 : Theme.Space.x1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hairline(.bottom)
+        .onChange(of: value.isOn, initial: true) { _, on in
+            staysOpen = on || (staysOpen && model.isInteracting)
+        }
+    }
+}
+
+/// How strong an effect is.
+private struct AmountSlider<Effect: EffectSettings>: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var gradeChanges: GradeChanges
+    let effect: WritableKeyPath<GradeSettings, Effect>
+    let range: ClosedRange<Double>
+
+    init(_ effect: WritableKeyPath<GradeSettings, Effect>, range: ClosedRange<Double> = 0...100) {
+        self.effect = effect
+        self.range = range
+    }
+
+    var body: some View {
+        GradeSlider(
+            title: "Amount", value: model.binding(effect.appending(path: \.amount)), range: range,
+            defaultValue: Effect.starting.amount)
+    }
+}
+
+/// A line of small print under a group of controls.
+private struct Note: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(Theme.Typography.small)
+            .foregroundStyle(Theme.Palette.textQuiet)
+            .lineLimit(1)
+            .padding(.top, Theme.Space.x1)
     }
 }
 

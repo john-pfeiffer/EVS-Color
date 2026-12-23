@@ -282,7 +282,7 @@ public final class VideoExporter {
                             throw VideoExportError.cannotWrite("could not set up a frame")
                         }
                         var frameOptions = FrameOptions(settings: settings)
-                        frameOptions.seed = Float(state.frameIndex % 1024)
+                        frameOptions.time = pts.seconds
                         frameOptions.ditherAmplitude = tenBit ? 1.0 / 1023.0 : 1.0 / 255.0
                         frameOptions.background = 0
                         // Fill the output exactly, even if rounding to even sizes trimmed a pixel.

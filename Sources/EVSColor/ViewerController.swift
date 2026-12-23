@@ -22,6 +22,13 @@ struct ViewerLayout: Equatable {
     var zoomPercent = 100
 }
 
+/// Something on the picture that can be dragged.
+enum ViewerHandle: Equatable {
+    case mask(MaskHandle)
+    /// The still point of a zoom or spin blur.
+    case blurCenter
+}
+
 final class HistogramModel: ObservableObject {
     @Published var histogram = Histogram.empty
 }
@@ -34,10 +41,10 @@ final class HistogramModel: ObservableObject {
 final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     @Published private(set) var layout = ViewerLayout()
     @Published private(set) var failure: String?
-    /// The mask handle under the pointer and the one being dragged; the overlay
-    /// highlights them.
-    @Published private(set) var hoveredHandle: MaskHandle?
-    @Published private(set) var draggedHandle: MaskHandle?
+    /// The handle under the pointer and the one being dragged; the overlay highlights
+    /// them.
+    @Published private(set) var hoveredHandle: ViewerHandle?
+    @Published private(set) var draggedHandle: ViewerHandle?
     let histogram = HistogramModel()
     /// True while a dialog is open over the window; the picture then leaves the Tab order.
     var isBehindModal = false
@@ -65,7 +72,12 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     private var content = Content.none
     private var currentBuffer: CVPixelBuffer?
     private var dirty = true
-    private var frameSeed: Float = 0
+    /// When the frame on screen begins, in seconds from the start of the clip.
+    private var frameTime: Double?
+    private var wasPlaying = false
+    /// The moments whose frames were last asked for, and the work of reading them.
+    private var echoRequest: [Double] = []
+    private var echoTask: Task<Void, Never>?
     private var lastHistogramTime: CFTimeInterval = 0
     private var histogramPending = false
 
@@ -104,7 +116,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
     private var imageHeight: Double = 0
     private var targetWidth: Double = 0
     private var targetHeight: Double = 0
-    private var maskGrabOffset = CGSize.zero
+    private var grabOffset = CGSize.zero
 
     /// The neutral surround of the picture: #0B0B0B on screen, darker than the panels
     /// around it. The view is tagged sRGB for photos and Rec.709 for video, and the two
@@ -175,7 +187,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
 
     func showNothing() {
         content = .none
-        currentBuffer = nil
+        forgetFrames()
         resetZoom()
     }
 
@@ -189,7 +201,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
 
     func show(photo: LoadedPhoto) {
         content = .photo(photo)
-        currentBuffer = nil
+        forgetFrames()
         // Photos are sRGB; video is Rec.709. The layer's tag tells macOS which.
         tag(sRGB: true)
         resetZoom()
@@ -197,9 +209,17 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
 
     func showVideo() {
         content = .video
-        currentBuffer = nil
+        forgetFrames()
         tag(sRGB: false)
         resetZoom()
+    }
+
+    /// Nothing of the clip that was open may show up in the next one.
+    private func forgetFrames() {
+        currentBuffer = nil
+        frameTime = nil
+        cancelEarlierFrames()
+        renderer?.forgetEarlierFrames()
     }
 
     func setTechLUT(_ lut: CubeLUT?) {
@@ -294,13 +314,18 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         var newFrame = false
         if case .video = content, let output = player?.videoOutput {
             let time = output.itemTime(forHostTime: now)
+            var began = CMTime.invalid
             if output.hasNewPixelBuffer(forItemTime: time),
-               let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) {
+               let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: &began) {
                 currentBuffer = buffer
-                // Grain changes from frame to frame but is stable for a given frame.
-                let seconds = time.seconds.isFinite ? time.seconds : 0
-                frameSeed = Float((seconds * 60).rounded().truncatingRemainder(dividingBy: 4096))
+                // The frame's own time, so that it looks here as it will in the export.
+                frameTime = began.seconds.isFinite ? began.seconds : time.seconds.isFinite ? time.seconds : 0
                 newFrame = true
+            }
+            // Once the clip stops, an echo may still be missing frames from before it started.
+            if let player, player.isPlaying != wasPlaying {
+                wasPlaying = player.isPlaying
+                dirty = dirty || settings.echo.isOn
             }
         }
         if histogramPending, now - lastHistogramTime > 0.1 {
@@ -345,7 +370,9 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         var options = FrameOptions(settings: settings)
         options.bypass = bypass
         options.overlayMask = bypass ? nil : overlayMask
-        options.seed = frameSeed
+        if case .video = content {
+            options.time = frameTime ?? 0
+        }
         options.ditherAmplitude = 1.0 / 1023.0
         options.background = Float(surround)
         if hasImage {
@@ -388,7 +415,70 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         settingsChangedAt = nil
         if hasImage {
             InteractionMeter.shared.notePicture()
+            readEarlierFrames()
         }
+    }
+
+    // MARK: - Echo
+
+    private func cancelEarlierFrames() {
+        echoTask?.cancel()
+        echoTask = nil
+        echoRequest = []
+    }
+
+    /// While the clip plays, the frames an echo shows are the ones just played. When it
+    /// stands still somewhere new they are read from the file, and the picture is drawn
+    /// again with them.
+    private func readEarlierFrames() {
+        let echo = settings.echo
+        guard case .video = content, !bypass, let renderer, let player, !player.isPlaying,
+              let asset = player.asset, let time = frameTime,
+              renderer.needsEarlierFrames(for: echo, at: time, frameDuration: 1 / max(player.frameRate, 1)) else {
+            cancelEarlierFrames()
+            return
+        }
+        let moments = Renderer.echoTimes(echo, at: time)
+        guard moments != echoRequest else { return }
+        cancelEarlierFrames()
+        echoRequest = moments
+        let frameDuration = 1 / max(player.frameRate, 1)
+        echoTask = Task { [weak self] in
+            // Not for every stop on the way while the timeline is being dragged.
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled else { return }
+            let reading = Task.detached(priority: .userInitiated) {
+                try await EarlierFrames.read(from: asset, at: moments, frameDuration: frameDuration)
+            }
+            let frames = await withTaskCancellationHandler {
+                (try? await reading.value) ?? []
+            } onCancel: {
+                reading.cancel()
+            }
+            guard !Task.isCancelled, let self, self.echoRequest == moments else { return }
+            self.keep(frames, echo: echo, shown: time)
+        }
+    }
+
+    private func keep(_ frames: [EarlierFrames.Frame], echo: EchoSettings, shown: Double) {
+        guard !frames.isEmpty, let renderer, let cache,
+              let commandBuffer = renderer.commandQueue.makeCommandBuffer() else { return }
+        var keepAlive: [Any] = []
+        for frame in frames {
+            guard let made = cache.makeSource(from: frame.buffer, quarterTurns: player?.quarterTurns ?? 0) else { continue }
+            keepAlive.append((made.keepAlive, frame.buffer))
+            do {
+                try renderer.keep(made.source, time: frame.time, echo: echo, current: shown, commandBuffer: commandBuffer)
+            } catch {
+                viewerLog.error("earlier frame not kept: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        commandBuffer.addCompletedHandler { _ in
+            withExtendedLifetime(keepAlive) {}
+        }
+        commandBuffer.commit()
+        viewerLog.debug("echo: \(frames.count, privacy: .public) earlier frames read for \(shown, privacy: .public) s")
+        dirty = true
     }
 
     private func fitScale() -> Double {
@@ -504,7 +594,7 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         center.y = min(max(center.y, 0), 1)
     }
 
-    // MARK: - Mask handles
+    // MARK: - Handles
 
     var imageAspect: Double {
         imageWidth > 0 && imageHeight > 0 ? imageWidth / imageHeight : 16.0 / 9.0
@@ -522,12 +612,24 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         return MaskPoint(x: Double((p.x - r.minX) / r.width), y: Double((p.y - r.minY) / r.height))
     }
 
-    /// The handle of the selected mask under a view position, if any.
-    func maskHandle(at p: CGPoint) -> MaskHandle? {
-        guard layout.hasImage, let mask = model?.editableMask else { return nil }
-        var best: MaskHandle?
+    /// The handles on the picture: those of the selected mask, or the centre of a blur,
+    /// depending on the page that is open.
+    var handles: [(handle: ViewerHandle, point: MaskPoint)] {
+        guard layout.hasImage, let model, !model.showOriginal else { return [] }
+        if let mask = model.editableMask {
+            return MaskGeometry.handles(for: mask, aspect: imageAspect).map { (.mask($0.handle), $0.point) }
+        }
+        if let center = model.editableBlurCenter {
+            return [(.blurCenter, center)]
+        }
+        return []
+    }
+
+    /// The handle under a view position, if any.
+    func handle(at p: CGPoint) -> ViewerHandle? {
+        var best: ViewerHandle?
         var bestDistance = CGFloat(14)
-        for entry in MaskGeometry.handles(for: mask, aspect: imageAspect) {
+        for entry in handles {
             let position = viewPoint(entry.point)
             let distance = hypot(position.x - p.x, position.y - p.y)
             if distance <= bestDistance {
@@ -540,43 +642,51 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
 
     /// Tells the viewer where the pointer is (nil when it has left), for the hover highlight.
     func pointerMoved(to p: CGPoint?) {
-        let handle = p.flatMap { maskHandle(at: $0) }
+        let handle = p.flatMap { handle(at: $0) }
         if handle != hoveredHandle {
             hoveredHandle = handle
         }
     }
 
-    func beginMaskDrag(_ handle: MaskHandle, at p: CGPoint) {
-        maskGrabOffset = .zero
+    func beginDrag(_ handle: ViewerHandle, at p: CGPoint) {
+        grabOffset = .zero
         draggedHandle = handle
-        if let mask = model?.editableMask,
-           let entry = MaskGeometry.handles(for: mask, aspect: imageAspect).first(where: { $0.handle == handle }) {
+        if let entry = handles.first(where: { $0.handle == handle }) {
             let position = viewPoint(entry.point)
-            maskGrabOffset = CGSize(width: position.x - p.x, height: position.y - p.y)
+            grabOffset = CGSize(width: position.x - p.x, height: position.y - p.y)
         }
         model?.beginInteraction()
     }
 
-    func dragMask(_ handle: MaskHandle, to p: CGPoint) {
-        guard let model, let id = model.selectedMaskID else { return }
-        let adjusted = CGPoint(x: p.x + maskGrabOffset.width, y: p.y + maskGrabOffset.height)
+    func drag(_ handle: ViewerHandle, to p: CGPoint) {
+        guard let model else { return }
+        let adjusted = CGPoint(x: p.x + grabOffset.width, y: p.y + grabOffset.height)
         guard let point = imagePoint(adjusted) else { return }
-        let aspect = imageAspect
-        model.updateMask(id) { mask in
-            MaskGeometry.move(&mask, handle: handle, to: point, aspect: aspect)
+        switch handle {
+        case .mask(let part):
+            guard let id = model.selectedMaskID else { return }
+            let aspect = imageAspect
+            model.updateMask(id) { mask in
+                MaskGeometry.move(&mask, handle: part, to: point, aspect: aspect)
+            }
+        case .blurCenter:
+            model.change {
+                $0.blur.centerX = min(max(point.x, 0), 1)
+                $0.blur.centerY = min(max(point.y, 0), 1)
+            }
         }
     }
 
-    func endMaskDrag() {
+    func endDrag() {
         draggedHandle = nil
         model?.endInteraction()
     }
 }
 
-/// The Metal view, plus the mouse and trackpad handling for zoom, pan and mask handles.
+/// The Metal view, plus the mouse and trackpad handling for zoom, pan and handles.
 final class ViewerMTKView: MTKView {
     weak var controller: ViewerController?
-    private var dragHandle: MaskHandle?
+    private var dragHandle: ViewerHandle?
     private var isPanning = false
     private var lastDrag = CGPoint.zero
     private var tracking: NSTrackingArea?
@@ -610,9 +720,9 @@ final class ViewerMTKView: MTKView {
         window?.makeFirstResponder(self)
         let p = location(event)
         lastDrag = p
-        if let handle = controller?.maskHandle(at: p) {
+        if let handle = controller?.handle(at: p) {
             dragHandle = handle
-            controller?.beginMaskDrag(handle, at: p)
+            controller?.beginDrag(handle, at: p)
             NSCursor.closedHand.set()
         } else if event.clickCount == 2 {
             controller?.toggleZoom(at: p)
@@ -624,7 +734,7 @@ final class ViewerMTKView: MTKView {
     override func mouseDragged(with event: NSEvent) {
         let p = location(event)
         if let handle = dragHandle {
-            controller?.dragMask(handle, to: p)
+            controller?.drag(handle, to: p)
         } else if isPanning {
             controller?.pan(by: CGSize(width: p.x - lastDrag.x, height: p.y - lastDrag.y))
         }
@@ -633,14 +743,14 @@ final class ViewerMTKView: MTKView {
 
     override func mouseUp(with event: NSEvent) {
         if dragHandle != nil {
-            controller?.endMaskDrag()
+            controller?.endDrag()
         }
         dragHandle = nil
         isPanning = false
         updateHover(at: location(event))
     }
 
-    // The pointer shows what a click would do: an open hand over a mask handle, a
+    // The pointer shows what a click would do: an open hand over a handle, a
     // closed one while it is held.
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

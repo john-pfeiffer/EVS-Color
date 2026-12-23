@@ -19,6 +19,11 @@ final class PlayerController: ObservableObject {
     /// Clockwise quarter turns needed to show the stored frames upright.
     private(set) var quarterTurns = 0
 
+    /// The clip being played.
+    var asset: AVAsset? {
+        player.currentItem?.asset
+    }
+
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var isSeeking = false

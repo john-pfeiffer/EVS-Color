@@ -529,7 +529,7 @@ final class RendererTests: XCTestCase {
         let grey = solidPixels(width: w, height: h, Vec3(repeating: 0.5))
         let out = try render(r, grey, w, h) {
             $0.settings.grain.amount = 100
-            $0.seed = 3
+            $0.time = 0.1
         }
         var sum: Float = 0, sumSq: Float = 0
         for i in 0..<(w * h) {

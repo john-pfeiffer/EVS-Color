@@ -2,8 +2,8 @@ import EVSColorCore
 import SwiftUI
 
 /// Outline and handles of the selected mask, drawn over the viewer while the Masks page
-/// is open. It only draws: the Metal view underneath handles the mouse, so zoom and pan
-/// keep working.
+/// is open, and the centre of a blur while the Effects page is. It only draws: the Metal
+/// view underneath handles the mouse, so zoom and pan keep working.
 struct MaskOverlayView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var gradeChanges: GradeChanges
@@ -15,9 +15,9 @@ struct MaskOverlayView: View {
         let layout = viewer.layout
         let aspect = viewer.imageAspect
         let visibleMask = layout.hasImage && !model.showOriginal ? model.editableMask : nil
+        let handles = viewer.handles
         let active = viewer.draggedHandle ?? viewer.hoveredHandle
         return Canvas { context, _ in
-            guard let mask = visibleMask, mask.shape != .none else { return }
             let rect = layout.imageRect
 
             func point(_ p: MaskPoint) -> CGPoint {
@@ -46,8 +46,9 @@ struct MaskOverlayView: View {
             var clipped = context
             clipped.clip(to: Path(rect))
 
-            switch mask.shape {
+            switch visibleMask?.shape ?? .none {
             case .radial:
+                guard let mask = visibleMask else { break }
                 stroke(polygon(MaskGeometry.ellipse(for: mask, aspect: aspect)), in: context)
                 let inner = MaskGeometry.innerScale(for: mask)
                 if inner > 0.02 {
@@ -55,6 +56,7 @@ struct MaskOverlayView: View {
                     context.stroke(path, with: .color(Color.white.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
                 }
             case .linear:
+                guard let mask = visibleMask else { break }
                 for (offset, dashed) in [(0.0, false), (mask.radiusX / 2, true), (-mask.radiusX / 2, true)] {
                     let (a, b) = MaskGeometry.line(for: mask, aspect: aspect, offset: offset)
                     var path = Path()
@@ -66,18 +68,24 @@ struct MaskOverlayView: View {
                 break
             }
 
-            for entry in MaskGeometry.handles(for: mask, aspect: aspect) {
+            for entry in handles {
                 let center = point(entry.point)
                 let isActive = entry.handle == active
-                // The handle that moves the whole mask is a little larger than the others.
-                let radius: CGFloat = (entry.handle == .center ? 6 : 5) + (isActive ? 1.5 : 0)
+                if entry.handle == .blurCenter {
+                    // A ring around it tells the centre of a blur from a mask.
+                    let ring = CGRect(x: center.x - 14, y: center.y - 14, width: 28, height: 28)
+                    stroke(Path(ellipseIn: ring), in: context)
+                }
+                // The handle that moves the whole thing is a little larger than the others.
+                let isMain = entry.handle == .mask(.center) || entry.handle == .blurCenter
+                let radius: CGFloat = (isMain ? 6 : 5) + (isActive ? 1.5 : 0)
                 let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
                 if isActive {
                     context.fill(Path(ellipseIn: rect.insetBy(dx: -6, dy: -6)), with: .color(Color.white.opacity(0.22)))
                 }
                 context.fill(Path(ellipseIn: rect.insetBy(dx: -1.5, dy: -1.5)), with: .color(Color.black.opacity(0.6)))
                 context.fill(Path(ellipseIn: rect), with: .color(Color.white))
-                if entry.handle == .center {
+                if isMain {
                     let dot = CGRect(x: center.x - 1.5, y: center.y - 1.5, width: 3, height: 3)
                     context.fill(Path(ellipseIn: dot), with: .color(Color.black.opacity(0.7)))
                 }
