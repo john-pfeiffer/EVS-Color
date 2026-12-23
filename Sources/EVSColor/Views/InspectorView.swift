@@ -288,17 +288,24 @@ private struct MixerSwatch: View {
     /// The gap between the colour and its ring.
     private static let gap: CGFloat = 3
 
+    /// The ring around the colour: lit on the one being changed, faint under the pointer.
+    private var outline: Color {
+        guard isEnabled else { return .clear }
+        return isSelected ? Theme.Palette.active : hovering ? Theme.Palette.textDisabled : .clear
+    }
+
     var body: some View {
         let ring = Self.size + Self.gap * 2
         Button(action: action) {
             VStack(spacing: 2) {
                 Circle()
-                    // Muted, like the colour wheels: enough to tell the colours apart.
-                    .fill(Color(hue: band.hue / 360, saturation: 0.7, brightness: 0.85))
-                    .opacity(isEnabled ? (isSelected || hovering ? 1 : 0.7) : 0.2)
+                    // Less saturated than the colour itself, like the colour wheels, but at
+                    // full strength: dimmed, orange turns brown and yellow turns olive.
+                    .fill(Color(hue: band.hue / 360, saturation: 0.72, brightness: 0.95))
+                    .opacity(isEnabled ? 1 : 0.2)
                     .frame(width: Self.size, height: Self.size)
                     .frame(width: ring, height: ring)
-                    .overlay(Circle().strokeBorder(isSelected && isEnabled ? Theme.Palette.active : Color.clear, lineWidth: 1.5))
+                    .overlay(Circle().strokeBorder(outline, lineWidth: 1.5))
                 Circle()
                     .fill(isChanged ? (isEnabled ? Theme.Palette.textTertiary : Theme.Palette.textDisabled) : Color.clear)
                     .frame(width: 3, height: 3)
