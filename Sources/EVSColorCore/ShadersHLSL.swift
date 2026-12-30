@@ -303,7 +303,7 @@ enum HLSLTranslator {
             let before = call.lowerBound > s.startIndex ? s[s.index(before: call.lowerBound)] : " "
             let open = s.index(before: call.upperBound)
             var step = 1
-            if !(before.isLetter || before.isNumber || before == "_" || before == "("), let close = matching(s, open),
+            if !(before.isLetter || before.isNumber || before == "_"), let close = matching(s, open),
                arguments(String(s[s.index(after: open)..<close])).count == 1 {
                 s.insert(")", at: close)
                 s.replaceSubrange(call.lowerBound..<open, with: "((\(type))")

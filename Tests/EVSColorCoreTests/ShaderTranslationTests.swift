@@ -33,7 +33,7 @@ final class ShaderTranslationTests: XCTestCase {
                     while let call = code.range(of: "\(type)\(n)(", range: rest..<code.endIndex) {
                         let open = code.index(before: call.upperBound)
                         let before = code[code.index(before: call.lowerBound)]
-                        if let close = HLSLTranslator.matching(code, open), !(before.isLetter || before.isNumber || before == "_" || before == "(") {
+                        if let close = HLSLTranslator.matching(code, open), !(before.isLetter || before.isNumber || before == "_") {
                             let count = HLSLTranslator.arguments(String(code[code.index(after: open)..<close])).count
                             XCTAssertGreaterThan(count, 1, "\(pass.name): \(code[call.lowerBound...close])")
                         }
@@ -90,6 +90,8 @@ final class ShaderTranslationTests: XCTestCase {
         XCTAssertEqual(t("    constant float3 EVS_LUMA = float3(0.2126, 0.7152, 0.0722);"), "    static const float3 EVS_LUMA = float3(0.2126, 0.7152, 0.0722);")
         XCTAssertEqual(t("int w = int(rgbTex.get_width());"), "int w = int(evs_width(rgbTex));")
         XCTAssertEqual(t("uint3 i = uint3(base); int2 p = int2(q.xy) * 2 + int2(x, y);"), "uint3 i = ((uint3)(base)); int2 p = ((int2)(q.xy)) * 2 + int2(x, y);")
+        XCTAssertEqual(t("return saturate(float3(l) + (c - float3(l)) * t);"), "return saturate(((float3)(l)) + (c - ((float3)(l))) * t);")
+        XCTAssertEqual(t("x = max(float2(a), float2(float2(b).x, 1.0));"), "x = max(((float2)(a)), float2(((float2)(b)).x, 1.0));")
     }
 
     func testTheUniformBlockHasNoNameHLSLKeepsForItself() {
