@@ -27,6 +27,16 @@ jobs:
           INFO="$(sw_vers -productVersion) / $(xcodebuild -version | tr '\n' ' ') / $(swift --version 2>&1 | head -n 1) / $(uname -m)"
           echo "::notice title=Toolchain ${{ matrix.os }}::$INFO"
 
+      # Temporary: how Apple's raw decoder treats a Nikon D300 file.
+      - name: Raw probe
+        if: matrix.os == 'macos-15'
+        continue-on-error: true
+        run: |
+          curl -sSL --max-time 300 -o "$RUNNER_TEMP/d300.nef" https://www.rawsamples.ch/raws/nikon/d300/RAW_NIKON_D300.NEF
+          ls -l "$RUNNER_TEMP/d300.nef"
+          swiftc -O Scripts/probe/raw-probe.swift -o "$RUNNER_TEMP/raw-probe"
+          "$RUNNER_TEMP/raw-probe" "$RUNNER_TEMP/d300.nef"
+
       - name: Build
         run: Scripts/ci-run.sh swift build
 
