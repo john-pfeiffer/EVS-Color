@@ -100,6 +100,12 @@ final class UI {
     }
 
     /// The pointer is over the control and no other control holds it.
+    /// Puts something that is no control on the map of the window, for whoever works the
+    /// app from outside.
+    func mark(_ id: String, _ b: Box) {
+        note(id, b)
+    }
+
     private func isHot(_ id: String, _ b: Box) -> Bool {
         isOver(b) && (active == nil || active == id)
     }
@@ -166,6 +172,16 @@ final class UI {
             window.text(title, in: b, size: size, weight: Theme.medium, align: .center,
                         !enabled ? Theme.textDisabled : hot || isOn ? Theme.textPrimary : Theme.textTertiary)
         }
+        return clicked(id, b, enabled: enabled)
+    }
+
+    /// A switch. True when it was clicked.
+    func toggle(_ id: String, _ b: Box, isOn: Bool, enabled: Bool = true) -> Bool {
+        let track = Box(x: b.midX - 14, y: b.midY - 8, w: 28, h: 16)
+        let hot = enabled && isHot(id, b)
+        window.fill(track, radius: 8, !enabled ? Theme.surface : isOn ? (hot ? Theme.activeHover : Theme.active) : hot ? Theme.surfaceBright : Theme.surfaceRaised)
+        window.ellipse(isOn ? track.maxX - 8 : track.x + 8, track.midY, radius: 6,
+                       !enabled ? Theme.textDisabled : isOn ? Theme.onActive : Theme.textSecondary)
         return clicked(id, b, enabled: enabled)
     }
 

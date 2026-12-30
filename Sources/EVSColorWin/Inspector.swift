@@ -3,7 +3,7 @@ import EVSColorD3D
 import Foundation
 
 /// Where the next row of a column of controls goes.
-private struct Column {
+struct Column {
     var x: Float
     var w: Float
     var y: Float
@@ -46,11 +46,18 @@ extension App {
             lookSection(&column, enabled: enabled)
             gradeHeight = column.y + offset - page.y
             ui.endScroll()
+        case 1:
+            let offset = ui.beginScroll("inspector", page, content: effectsHeight)
+            var column = Column(x: page.x + Theme.x4, w: page.w - Theme.x4 * 2, y: page.y - offset)
+            effectsPage(&column, enabled: enabled)
+            effectsHeight = column.y + offset - page.y
+            ui.endScroll()
         default:
-            ui.label(inspectorTab == 1 ? "Effects" : "Masks", Box(x: page.x + Theme.x4, y: page.y + Theme.x4, w: page.w - Theme.x4 * 2, h: 20),
-                     weight: Theme.semibold, Theme.textPrimary)
-            ui.label("Not in the Windows version yet.", Box(x: page.x + Theme.x4, y: page.y + Theme.x4 + 22, w: page.w - Theme.x4 * 2, h: 20),
-                     weight: Theme.regular, Theme.textQuiet)
+            let offset = ui.beginScroll("inspector", page, content: masksHeight)
+            var column = Column(x: page.x + Theme.x4, w: page.w - Theme.x4 * 2, y: page.y - offset)
+            masksPage(&column, enabled: enabled)
+            masksHeight = column.y + offset - page.y
+            ui.endScroll()
         }
     }
 
@@ -87,7 +94,7 @@ extension App {
 
     /// The heading of a group of controls. Its Reset is always there, and comes alive
     /// once something in the group has been changed. True when Reset was clicked.
-    private func heading(_ column: inout Column, _ title: String, reset id: String? = nil, modified: Bool = false, enabled: Bool = true) -> Bool {
+    func heading(_ column: inout Column, _ title: String, reset id: String? = nil, modified: Bool = false, enabled: Bool = true) -> Bool {
         column.y += Theme.x2
         let row = column.row()
         ui.label(title, row, weight: Theme.semibold, Theme.textPrimary)
@@ -95,7 +102,7 @@ extension App {
         return ui.button(id, "Reset", Box(x: row.maxX - 44, y: row.y + 3, w: 52, h: row.h - 6), kind: .quiet, enabled: enabled && modified, size: 12)
     }
 
-    private func endSection(_ column: inout Column) {
+    func endSection(_ column: inout Column) {
         column.y += Theme.x4 - Theme.x1
         window.fill(Box(x: column.x - Theme.x4, y: column.y, w: column.w + Theme.x4 * 2, h: 1), Theme.hairline)
         column.y += 1
@@ -110,7 +117,7 @@ extension App {
 
     /// One adjustment of the grade: name, slider and value. All of a drag is one step
     /// for Undo.
-    private func gradeSlider(_ column: inout Column, _ id: String, _ title: String, _ path: WritableKeyPath<GradeSettings, Double>,
+    func gradeSlider(_ column: inout Column, _ id: String, _ title: String, _ path: WritableKeyPath<GradeSettings, Double>,
                              range: ClosedRange<Double> = -100...100, standard: Double = 0, decimals: Int = 0, enabled: Bool = true) {
         let moved = ui.sliderRow(id, title, column.row(), value: model.grade[keyPath: path], range: range, standard: standard,
                                  decimals: decimals, enabled: enabled)
@@ -124,7 +131,7 @@ extension App {
     }
 
     /// Makes the changes a control brings while it is held into one step for Undo.
-    private func track(_ id: String, _ body: () -> Void) {
+    func track(_ id: String, _ body: () -> Void) {
         if ui.active == id, ui.pressed {
             model.beginInteraction()
         }

@@ -87,14 +87,22 @@ jobs:
           echo "::notice title=Direct3D windows::${NOTE:-no shaders were compiled}; $SKIPPED tests skipped"
           exit $STATUS
 
-      # The app itself, started and worked with the pointer and the keyboard as a
-      # person would, with pictures of the screen taken on the way.
+      # The app as it is given out: built for release, in a folder with the libraries it
+      # runs with.
+      - name: Package
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File Scripts/windows/package.ps1 -Out (Join-Path $env:RUNNER_TEMP 'package')
+          exit $LASTEXITCODE
+
+      # That app, started and worked with the pointer and the keyboard as a person would,
+      # with pictures of the screen taken on the way.
       - name: Work the app
         shell: pwsh
         run: |
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch { Write-Host "the screen stays as it is: $_" }
-          $bin = (swift build --show-bin-path)
-          pwsh -NoProfile -File Scripts/windows/drive.ps1 -App (Join-Path $bin 'EVSColorWin.exe') -Out (Join-Path $env:RUNNER_TEMP 'shots')
+          $app = Join-Path $env:RUNNER_TEMP 'package/EVS Color/EVS Color.exe'
+          pwsh -NoProfile -File Scripts/windows/drive.ps1 -App $app -Out (Join-Path $env:RUNNER_TEMP 'shots')
           exit $LASTEXITCODE
 
       - uses: actions/upload-artifact@v6
@@ -103,3 +111,10 @@ jobs:
           name: windows-screenshots
           path: ${{ runner.temp }}/shots
           if-no-files-found: ignore
+
+      # The download: only an app that came through being worked is offered.
+      - uses: actions/upload-artifact@v6
+        with:
+          name: EVS-Color-Windows
+          path: ${{ runner.temp }}/package
+          if-no-files-found: error

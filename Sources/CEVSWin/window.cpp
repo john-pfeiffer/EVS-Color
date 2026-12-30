@@ -19,6 +19,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+// The menu bar's titles are drawn with Windows' older drawing library.
+#pragma comment(lib, "gdi32.lib")
+
 struct EVSMenu {
     HMENU handle = nullptr;
 };
@@ -69,6 +72,9 @@ struct EVSWindow {
     HACCEL shortcuts = nullptr;
     wchar_t *dropped = nullptr;
     int droppedCount = 0;
+    // The menu bar's own font, made for the screen the window is on.
+    HFONT menuFont = nullptr;
+    float menuFontScale = 0;
 };
 
 static void say(char *message, int size, const char *what, HRESULT result) {
@@ -169,12 +175,167 @@ static void pointerEvent(EVSWindow *window, EVSEventKind kind, LPARAM lParam, in
     push(window, event);
 }
 
+// MARK: A dark menu bar
+//
+// Windows draws a menu bar light whatever the app looks like. It does tell the window
+// when the bar and its titles are to be drawn, with messages it has never documented but
+// has sent since Windows Vista; where they do not come, the bar stays light.
+
+static const UINT kDrawMenuBar = 0x0091;
+static const UINT kDrawMenuItem = 0x0092;
+
+struct MenuBarDrawing {
+    HMENU menu;
+    HDC dc;
+    DWORD flags;
+};
+
+struct MenuItemDrawing {
+    DRAWITEMSTRUCT item;
+    MenuBarDrawing bar;
+    int position;
+};
+
+static const COLORREF kMenuBack = RGB(0x10, 0x10, 0x10);
+static const COLORREF kMenuHot = RGB(0x2E, 0x2E, 0x2E);
+static const COLORREF kMenuOpen = RGB(0x3E, 0x3E, 0x3E);
+static const COLORREF kMenuText = RGB(0xD2, 0xD2, 0xD2);
+static const COLORREF kMenuTextQuiet = RGB(0x62, 0x62, 0x62);
+
+static void fill(HDC dc, const RECT &area, COLORREF with) {
+    COLORREF before = SetBkColor(dc, with);
+    ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &area, L"", 0, nullptr);
+    SetBkColor(dc, before);
+}
+
+static HFONT menuFont(EVSWindow *window) {
+    if (window->menuFont && window->menuFontScale == window->scale) {
+        return window->menuFont;
+    }
+    if (window->menuFont) {
+        DeleteObject(window->menuFont);
+        window->menuFont = nullptr;
+    }
+    NONCLIENTMETRICSW metrics = {};
+    metrics.cbSize = sizeof(metrics);
+    typedef BOOL(WINAPI * ForDpi)(UINT, UINT, PVOID, UINT, UINT);
+    ForDpi forDpi = (ForDpi)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SystemParametersInfoForDpi");
+    BOOL known = forDpi ? forDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, (UINT)(window->scale * 96 + 0.5f))
+                        : SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
+    if (known) {
+        window->menuFont = CreateFontIndirectW(&metrics.lfMenuFont);
+        window->menuFontScale = window->scale;
+    }
+    return window->menuFont;
+}
+
+/// The line Windows leaves under the menu bar, in the bar's colour.
+static void coverMenuLine(HWND hwnd) {
+    MENUBARINFO info = {};
+    info.cbSize = sizeof(info);
+    if (!GetMenuBarInfo(hwnd, OBJID_MENU, 0, &info)) {
+        return;
+    }
+    RECT client;
+    GetClientRect(hwnd, &client);
+    MapWindowPoints(hwnd, nullptr, (POINT *)&client, 2);
+    RECT frame;
+    GetWindowRect(hwnd, &frame);
+    OffsetRect(&client, -frame.left, -frame.top);
+    RECT line = client;
+    line.bottom = line.top;
+    line.top -= 1;
+    HDC dc = GetWindowDC(hwnd);
+    fill(dc, line, kMenuBack);
+    ReleaseDC(hwnd, dc);
+}
+
+/// Popup menus dark too, where Windows can: asked of the theme library by number, as it
+/// has no name there (Windows 10 of 2019 and later).
+static void preferDarkMenus() {
+    typedef LONG(WINAPI * GetVersion)(OSVERSIONINFOW *);
+    HMODULE system = GetModuleHandleW(L"ntdll.dll");
+    GetVersion getVersion = system ? (GetVersion)(void *)GetProcAddress(system, "RtlGetVersion") : nullptr;
+    OSVERSIONINFOW version = {};
+    version.dwOSVersionInfoSize = sizeof(version);
+    if (!getVersion || getVersion(&version) != 0 || version.dwMajorVersion < 10 || version.dwBuildNumber < 18362) {
+        return;
+    }
+    HMODULE theme = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!theme) {
+        return;
+    }
+    typedef int(WINAPI * SetPreferredAppMode)(int);
+    typedef void(WINAPI * FlushMenuThemes)(void);
+    SetPreferredAppMode setMode = (SetPreferredAppMode)(void *)GetProcAddress(theme, MAKEINTRESOURCEA(135));
+    FlushMenuThemes flush = (FlushMenuThemes)(void *)GetProcAddress(theme, MAKEINTRESOURCEA(136));
+    if (setMode) {
+        setMode(2); // dark, whatever Windows itself is set to: the app is dark
+    }
+    if (flush) {
+        flush();
+    }
+}
+
 static LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     EVSWindow *window = (EVSWindow *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!window) {
         return DefWindowProcW(hwnd, message, wParam, lParam);
     }
     switch (message) {
+    case kDrawMenuBar: {
+        const MenuBarDrawing *drawing = (const MenuBarDrawing *)lParam;
+        MENUBARINFO info = {};
+        info.cbSize = sizeof(info);
+        if (!drawing || !GetMenuBarInfo(hwnd, OBJID_MENU, 0, &info)) {
+            break;
+        }
+        RECT frame;
+        GetWindowRect(hwnd, &frame);
+        RECT bar = info.rcBar;
+        OffsetRect(&bar, -frame.left, -frame.top);
+        fill(drawing->dc, bar, kMenuBack);
+        return 0;
+    }
+    case kDrawMenuItem: {
+        MenuItemDrawing *drawing = (MenuItemDrawing *)lParam;
+        if (!drawing) {
+            break;
+        }
+        wchar_t title[128] = {};
+        MENUITEMINFOW info = {};
+        info.cbSize = sizeof(info);
+        info.fMask = MIIM_STRING;
+        info.dwTypeData = title;
+        info.cch = 127;
+        GetMenuItemInfoW(drawing->bar.menu, (UINT)drawing->position, TRUE, &info);
+        UINT state = drawing->item.itemState;
+        bool quiet = (state & (ODS_GRAYED | ODS_DISABLED | ODS_INACTIVE)) != 0;
+        COLORREF back = (state & ODS_SELECTED) ? kMenuOpen : (state & ODS_HOTLIGHT) ? kMenuHot : kMenuBack;
+        HDC dc = drawing->bar.dc;
+        fill(dc, drawing->item.rcItem, back);
+        HFONT font = menuFont(window);
+        HGDIOBJ before = font ? SelectObject(dc, font) : nullptr;
+        int mode = SetBkMode(dc, TRANSPARENT);
+        COLORREF text = SetTextColor(dc, quiet ? kMenuTextQuiet : kMenuText);
+        UINT format = DT_CENTER | DT_SINGLELINE | DT_VCENTER;
+        if (state & ODS_NOACCEL) {
+            format |= DT_HIDEPREFIX;
+        }
+        DrawTextW(dc, title, -1, &drawing->item.rcItem, format);
+        SetTextColor(dc, text);
+        SetBkMode(dc, mode);
+        if (before) {
+            SelectObject(dc, before);
+        }
+        return 0;
+    }
+    case WM_NCPAINT:
+    case WM_NCACTIVATE: {
+        LRESULT result = DefWindowProcW(hwnd, message, wParam, lParam);
+        coverMenuLine(hwnd);
+        return result;
+    }
     case WM_CLOSE: {
         EVSEvent event = {};
         event.kind = EVSEventClose;
@@ -387,6 +548,7 @@ EVSWindow *evs_window_create(EVSGpu *gpu, const uint16_t *title, int width, int 
     }
     // The file dialogs want this thread's COM set up this way.
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    preferDarkMenus();
 
     HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSEXW windowClass = {};
@@ -485,6 +647,9 @@ void evs_window_destroy(EVSWindow *window) {
     releaseTarget(window);
     if (window->shortcuts) {
         DestroyAcceleratorTable(window->shortcuts);
+    }
+    if (window->menuFont) {
+        DeleteObject(window->menuFont);
     }
     if (window->hwnd) {
         SetWindowLongPtrW(window->hwnd, GWLP_USERDATA, 0);

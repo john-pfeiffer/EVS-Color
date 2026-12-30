@@ -100,6 +100,10 @@ final class Model {
     private var heldInput: InputSettings?
 
     var mixerBand = MixerBand.red
+    /// The mask that is being worked on.
+    var selectedMaskID: UUID?
+    /// Tints the selected mask's area red in the viewer.
+    var showMaskOverlay = true
     var showOriginal = false {
         didSet {
             if showOriginal != oldValue {
@@ -164,6 +168,9 @@ final class Model {
     var selectedItem: MediaItem? {
         selectedIndex.map { items[$0] }
     }
+
+    /// Video is not opened on Windows yet: every file is a photo.
+    var selectedIsVideo: Bool { false }
 
     /// The file on show and those chosen with it.
     var selection: [MediaItem] {
@@ -281,6 +288,7 @@ final class Model {
         selectedID = id
         undoStack = []
         redoStack = []
+        selectedMaskID = nil
         showOriginal = false
         heldInput = nil
         generation += 1
@@ -435,6 +443,9 @@ final class Model {
             syncLUTs()
         }
         touch()
+        if let id = selectedMaskID, !grade.masks.contains(where: { $0.id == id }) {
+            selectedMaskID = nil
+        }
         guard let index = selectedIndex else { return }
         let item = items[index]
         grades[item.url.path] = grade
@@ -464,6 +475,10 @@ final class Model {
             pushUndo(grade)
         }
         setGrade(next)
+    }
+
+    var isInteracting: Bool {
+        interactionStart != nil
     }
 
     /// A slider or a handle is being dragged: all of it is one step for Undo.
@@ -571,6 +586,55 @@ final class Model {
 
     func resetGrade() {
         change { $0 = GradeSettings().keepingInput(of: $0) }
+    }
+
+    // MARK: - Masks
+
+    var selectedMask: MaskLayer? {
+        grade.masks.first { $0.id == selectedMaskID }
+    }
+
+    func addMask(_ shape: MaskShape) {
+        guard selectedItem != nil else { return }
+        guard grade.masks.count < GradeSettings.maxMasks else {
+            problem = ("Mask limit reached", "A file can have up to \(GradeSettings.maxMasks) masks. Remove one to add another.")
+            return
+        }
+        let base: String
+        switch shape {
+        case .radial: base = "Radial"
+        case .linear: base = "Gradient"
+        case .none: base = "Luminance"
+        }
+        let count = grade.masks.filter { $0.name.hasPrefix(base) }.count
+        var mask = MaskLayer(shape: shape, name: "\(base) \(count + 1)")
+        switch shape {
+        case .radial:
+            mask.radiusX = 0.3
+            mask.radiusY = 0.3
+        case .linear:
+            mask.centerY = 0.35
+            mask.radiusX = 0.3
+        case .none:
+            mask.lumaEnabled = true
+            mask.lumaLow = 60
+            mask.lumaHigh = 100
+        }
+        change { $0.masks.append(mask) }
+        selectedMaskID = mask.id
+        showMaskOverlay = true
+    }
+
+    func removeMask(_ id: UUID) {
+        change { $0.masks.removeAll { $0.id == id } }
+    }
+
+    func updateMask(_ id: UUID, _ body: (inout MaskLayer) -> Void) {
+        change { g in
+            if let index = g.masks.firstIndex(where: { $0.id == id }) {
+                body(&g.masks[index])
+            }
+        }
     }
 
     // MARK: - LUTs

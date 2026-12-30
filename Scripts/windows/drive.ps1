@@ -249,6 +249,50 @@ try {
     Click 'original'
     Settle
 
+    # --- Effects ---------------------------------------------------------------------
+    Click 'tab.Effects'
+    Settle
+    Click 'vignette.on'
+    Click 'glow.on'
+    Click 'blur.on'
+    Settle
+    # The centre of the blur is a handle on the picture.
+    Drag 'handle.blur' 0.5 -6.0 0.5 -3.0
+    Settle
+    Start-Sleep -Seconds 2
+    $grade = Saved-Grade 'sample-photo.png'
+    Expect ($grade.vignette.amount -ne 0 -and $grade.glow.amount -gt 0 -and $grade.blur.amount -gt 0) `
+        "the switches turned on Vignette ($($grade.vignette.amount)), Glow ($($grade.glow.amount)) and Blur ($($grade.blur.amount))"
+    Expect ($grade.blur.centerX -lt 0.45 -and $grade.blur.centerY -lt 0.45) `
+        "dragging the ring on the picture moved the blur's centre to $($grade.blur.centerX), $($grade.blur.centerY)"
+    Shot 'effects'
+    Click 'blur.on'
+    Settle
+    Note 'Windows app: effects' "Vignette $($grade.vignette.amount), Glow $($grade.glow.amount), Blur $($grade.blur.amount) with its centre dragged to $([math]::Round($grade.blur.centerX, 2)), $([math]::Round($grade.blur.centerY, 2))"
+
+    # --- A mask ----------------------------------------------------------------------
+    Click 'tab.Masks'
+    Settle
+    # Its menu is Windows' own: Radial is the first entry.
+    Click 'masks.add'
+    Key $VK.Down
+    Key $VK.Enter
+    Settle
+    Reveal 'mask.exposure' 16
+    Drag 'mask.exposure' 0.5 0.15
+    Drag 'handle.center' 0.5 5.0 0.5 3.0
+    Settle
+    Start-Sleep -Seconds 2
+    $grade = Saved-Grade 'sample-photo.png'
+    $mask = @($grade.masks)[0]
+    Expect (@($grade.masks).Count -eq 1 -and $mask.shape -eq 'radial') "Add, Radial made a mask (masks: $(@($grade.masks).Count), shape $($mask.shape))"
+    Expect ($mask.exposure -lt -1) "dragging the mask's Exposure to the left set it to $($mask.exposure)"
+    Expect ($mask.centerX -gt 0.55 -and $mask.centerY -gt 0.55) "dragging the mask on the picture moved it to $($mask.centerX), $($mask.centerY)"
+    Shot 'mask'
+    Note 'Windows app: masks' "a radial mask with exposure $($mask.exposure), dragged on the picture to $([math]::Round($mask.centerX, 2)), $([math]::Round($mask.centerY, 2))"
+    Click 'tab.Grade'
+    Settle
+
     # --- Export ----------------------------------------------------------------------
     Click 'export'
     Settle

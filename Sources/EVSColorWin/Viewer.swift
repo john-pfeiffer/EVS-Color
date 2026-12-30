@@ -11,6 +11,7 @@ final class Viewer {
     private var drawnPhoto = -1
     private var drawnTransform: ViewTransform?
     private var drawnOriginal = false
+    private var drawnOverlay: UUID?
 
     /// How the picture lies in the viewer, in pixels of its texture.
     private var transform = ViewTransform.identity
@@ -42,6 +43,24 @@ final class Viewer {
 
     var hasImage: Bool {
         model.photo != nil
+    }
+
+    /// Width over height of the picture on show.
+    var imageAspect: Double {
+        model.photo.map { Double($0.width) / Double(max($0.height, 1)) } ?? 1
+    }
+
+    /// Where a point of the picture is in the view, in pixels of the view. The point is
+    /// given as fractions of the picture's width and height.
+    func viewPoint(x: Double, y: Double) -> (x: Double, y: Double)? {
+        guard let photo = model.photo else { return nil }
+        return (transform.originX + x * Double(photo.width) * transform.scale, transform.originY + y * Double(photo.height) * transform.scale)
+    }
+
+    /// The point of the picture under a pixel of the view, as fractions of its size.
+    func picturePoint(x: Double, y: Double) -> (x: Double, y: Double)? {
+        guard let photo = model.photo, transform.scale > 0 else { return nil }
+        return ((x - transform.originX) / (Double(photo.width) * transform.scale), (y - transform.originY) / (Double(photo.height) * transform.scale))
     }
 
     func zoomToFit() {
@@ -90,7 +109,7 @@ final class Viewer {
 
     /// The picture for an area of the window that many pixels large, drawn anew if
     /// anything about it has changed. Nil when there is nothing to show.
-    func texture(pixelWidth: Int, pixelHeight: Int) -> GPUTexture? {
+    func texture(pixelWidth: Int, pixelHeight: Int, overlayMask: UUID? = nil) -> GPUTexture? {
         guard pixelWidth > 0, pixelHeight > 0, let photo = model.photo else { return nil }
         var resized = false
         if target == nil || target?.width != pixelWidth || target?.height != pixelHeight {
@@ -108,7 +127,8 @@ final class Viewer {
         } else if resized {
             keepInView()
         }
-        guard resized || drawnPicture != model.pictureVersion || drawnTransform != transform || drawnOriginal != model.showOriginal else {
+        guard resized || drawnPicture != model.pictureVersion || drawnTransform != transform || drawnOriginal != model.showOriginal
+            || drawnOverlay != overlayMask else {
             return target
         }
         let settings = model.shownGrade
@@ -120,6 +140,7 @@ final class Viewer {
         } else {
             options.bypass = model.showOriginal
         }
+        options.overlayMask = model.showOriginal ? nil : overlayMask
         options.ditherAmplitude = 1.0 / 255.0
         options.background = Viewer.surround
         options.wantsHistogram = true
@@ -134,6 +155,7 @@ final class Viewer {
         drawnPicture = model.pictureVersion
         drawnTransform = transform
         drawnOriginal = model.showOriginal
+        drawnOverlay = overlayMask
         return target
     }
 }

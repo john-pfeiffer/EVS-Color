@@ -38,6 +38,15 @@ final class App {
     private var originalKey: Int?
     private var stripScroll: Float = 0
     var gradeHeight: Float = 0
+    var effectsHeight: Float = 0
+    var masksHeight: Float = 0
+    /// The handle on the picture that is under the pointer, and the one being dragged.
+    var hoveredHandle: PictureHandle?
+    var draggedHandle: PictureHandle?
+    /// How far from the handle's middle it was taken hold of.
+    var handleGrab: (Float, Float) = (0, 0)
+    /// The effects whose settings are shown, by name.
+    var openEffects: Set<String> = []
     private var timerRuns = false
 
     /// Where to write, after every frame, where each control is: see `UI.map`.
@@ -414,12 +423,19 @@ final class App {
             ui.beginFrame()
             ui.isBlocked = panel != nil
             let toast = toastBox(in: view)
+            if !(toast?.contains(ui.px, ui.py) ?? false) {
+                handleInput(view, scale: scale)
+            }
             viewerInput(view, scale: scale, avoiding: toast)
             // The picture first: Direct3D draws it before Direct2D begins.
-            let texture = viewer.texture(pixelWidth: Int((view.w * scale).rounded()), pixelHeight: Int((view.h * scale).rounded()))
+            let texture = viewer.texture(pixelWidth: Int((view.w * scale).rounded()), pixelHeight: Int((view.h * scale).rounded()),
+                                         overlayMask: overlayMask)
             let version = model.pictureVersion
             guard window.begin(Theme.background) else { return }
             drawViewer(view, texture: texture)
+            if texture != nil {
+                drawHandles(view, scale: scale)
+            }
             drawBar(bar)
             drawStrip(strip)
             drawInspector(inspector)
