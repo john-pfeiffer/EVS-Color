@@ -1,4 +1,5 @@
 // swift-tools-version: 5.9
+import Foundation
 import PackageDescription
 
 // EVSColorCore is pure Swift and builds everywhere: it is what the Mac app and the
@@ -40,7 +41,29 @@ products += [
     .library(name: "EVSColorD3D", targets: ["EVSColorD3D"]),
     .executable(name: "EVSColorWin", targets: ["EVSColorWin"]),
 ]
+
+// Video in the Windows app is read and written with FFmpeg's libraries. Where the
+// environment names them in EVS_FFMPEG, the app is built with them: "system" for
+// libraries the system knows of (the packages of a Linux), or the folder that holds
+// their include and lib folders (on Windows, vcpkg's installed\x64-windows). Without
+// it everything builds all the same, and the app says that it has no video.
+let ffmpeg = ProcessInfo.processInfo.environment["EVS_FFMPEG"] ?? ""
+var mediaSettings: [CXXSetting] = []
+var mediaLibraries: [LinkerSetting] = []
+if !ffmpeg.isEmpty {
+    mediaSettings.append(.define("EVS_FFMPEG"))
+    mediaLibraries += ["avformat", "avcodec", "avutil", "swscale", "swresample"].map { .linkedLibrary($0) }
+    if ffmpeg != "system" {
+        mediaSettings.append(.unsafeFlags(["-I", ffmpeg + "/include"]))
+        mediaLibraries.append(.unsafeFlags(["-L", ffmpeg + "/lib"]))
+    }
+}
+
 targets += [
+    .target(name: "CEVSMedia", cxxSettings: mediaSettings, linkerSettings: mediaLibraries),
+    .target(name: "EVSMedia", dependencies: ["EVSColorCore", "CEVSMedia"]),
+    // Its sample clip is found beside the tests' source, not through a bundle.
+    .testTarget(name: "EVSMediaTests", dependencies: ["EVSColorCore", "EVSMedia"], exclude: ["Fixtures"]),
     .target(name: "CEVSWin", linkerSettings: [
         .linkedLibrary("d3d11", .when(platforms: [.windows])),
         .linkedLibrary("dxgi", .when(platforms: [.windows])),
@@ -49,6 +72,7 @@ targets += [
         .linkedLibrary("ole32", .when(platforms: [.windows])),
         .linkedLibrary("oleaut32", .when(platforms: [.windows])),
         .linkedLibrary("user32", .when(platforms: [.windows])),
+        .linkedLibrary("gdi32", .when(platforms: [.windows])),
         .linkedLibrary("d2d1", .when(platforms: [.windows])),
         .linkedLibrary("dwrite", .when(platforms: [.windows])),
         .linkedLibrary("dwmapi", .when(platforms: [.windows])),
@@ -60,7 +84,7 @@ targets += [
     // The Windows app. It is a program with a window and no console.
     .executableTarget(
         name: "EVSColorWin",
-        dependencies: ["EVSColorCore", "EVSColorD3D", "CEVSWin"],
+        dependencies: ["EVSColorCore", "EVSColorD3D", "EVSMedia", "CEVSWin"],
         linkerSettings: [
             .unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"], .when(platforms: [.windows])),
         ]),

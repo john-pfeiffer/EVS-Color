@@ -8,6 +8,9 @@ on:
       - 'Sources/EVSColorD3D/**'
       - 'Sources/EVSColorWin/**'
       - 'Tests/EVSColorD3DTests/**'
+      - 'Sources/CEVSMedia/**'
+      - 'Sources/EVSMedia/**'
+      - 'Tests/EVSMediaTests/**'
       - 'Scripts/windows/**'
       - '.github/workflows/windows.yml'
   workflow_dispatch:

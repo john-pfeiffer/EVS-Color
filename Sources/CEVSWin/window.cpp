@@ -19,9 +19,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The menu bar's titles are drawn with Windows' older drawing library.
-#pragma comment(lib, "gdi32.lib")
-
 struct EVSMenu {
     HMENU handle = nullptr;
 };
