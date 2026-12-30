@@ -246,4 +246,37 @@ final class PictureControlTests: XCTestCase {
         XCTAssertTrue(InputProfile.fLog.isSceneReferred)
         XCTAssertFalse(InputProfile.standard.isSceneReferred)
     }
+
+    func testTheOriginalOfARawFileIsItsPictureControl() {
+        var grade = GradeSettings()
+        XCTAssertNil(grade.original)
+        grade.input.profile = .fLog
+        XCTAssertNil(grade.original)
+
+        grade.input.profile = .nikonRaw
+        grade.input.pictureControl = .vivid
+        grade.input.conversion = .lut
+        grade.input.conversionLUT = "Some LUT"
+        grade.basic.exposure = 1.5
+        grade.look.lut = "A look"
+        grade.vignette.amount = 60
+        var want = GradeSettings()
+        want.input.profile = .nikonRaw
+        want.input.pictureControl = .vivid
+        XCTAssertEqual(grade.original, want)
+    }
+
+    func testTheReferenceGradeOfRawLightIsThePictureControl() {
+        // The figures the GPU test holds the shader to.
+        var s = GradeSettings()
+        s.input.profile = .nikonRaw
+        let lut = s.input.rawConversion(chosen: nil)
+        let reference = ReferencePipeline(settings: s, techLUT: lut)
+        for scene in [Vec3(repeating: 0.18), Vec3(repeating: 0.02), Vec3(repeating: RawDevelop.sceneWhite), Vec3(0.4, 0.2, 0.1)] {
+            let got = reference.grade(scene), want = PictureControl.standard.render(scene)
+            XCTAssertEqual(got.x, want.x, accuracy: 0.003, "\(scene)")
+            XCTAssertEqual(got.y, want.y, accuracy: 0.003, "\(scene)")
+            XCTAssertEqual(got.z, want.z, accuracy: 0.003, "\(scene)")
+        }
+    }
 }

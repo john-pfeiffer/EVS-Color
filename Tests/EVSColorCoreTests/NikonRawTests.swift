@@ -252,6 +252,36 @@ final class NikonRawTests: XCTestCase {
         XCTAssertEqual(c.z, 0.1, accuracy: 0.003)
     }
 
+    func testAThumbnailShowsTheFileAsItOpens() throws {
+        func scene(_ x: Int, _ y: Int) -> Vec3 {
+            x < 320 ? Vec3(0.4, 0.2, 0.1) : Vec3(repeating: 0.18)
+        }
+        var settings = NikonSettings()
+        settings.pictureControl = .vivid
+        settings.whiteBalanceRed = 1.5
+        settings.whiteBalanceBlue = 1.4
+        let made = NikonRawWriter.sensor(width: 640, height: 400, camera: d300, red: 1.5, blue: 1.4, scene: scene)
+        let small = try NikonFile(NikonRawWriter.file(sensor: made, settings: settings)).thumbnail(maxSize: 96)
+        XCTAssertLessThanOrEqual(max(small.width, small.height), 96)
+        XCTAssertGreaterThan(small.width, 60)
+        XCTAssertEqual(Double(small.width) / Double(small.height), Double(640 - 64) / Double(400 - 20), accuracy: 0.05)
+        XCTAssertEqual(small.pixels.count, small.width * small.height * 4)
+        func pixel(_ x: Int, _ y: Int) -> Vec3 {
+            let i = (y * small.width + x) * 4
+            return Vec3(Float(small.pixels[i]), Float(small.pixels[i + 1]), Float(small.pixels[i + 2])) / 255
+        }
+        let orange = pixel(small.width / 5, small.height / 2), want = PictureControl.vivid.render(Vec3(0.4, 0.2, 0.1))
+        XCTAssertEqual(orange.x, want.x, accuracy: 0.02)
+        XCTAssertEqual(orange.y, want.y, accuracy: 0.02)
+        XCTAssertEqual(orange.z, want.z, accuracy: 0.02)
+        let grey = pixel(small.width - 4, small.height / 2)
+        XCTAssertEqual(grey.x, grey.z, accuracy: 0.02)
+        // Turned as the camera was held.
+        let tall = try NikonFile(NikonRawWriter.file(sensor: made, settings: settings, orientation: 6)).thumbnail(maxSize: 96)
+        XCTAssertEqual(tall.width, small.height)
+        XCTAssertEqual(tall.height, small.width)
+    }
+
     // MARK: - Names
 
     func testCameraNames() {

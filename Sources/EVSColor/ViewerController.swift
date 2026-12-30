@@ -204,20 +204,26 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         resetZoom()
     }
 
-    /// Decodes a photo away from the main thread.
-    func decodePhoto(_ url: URL) async throws -> LoadedPhoto {
+    /// Decodes a photo away from the main thread. With `develop`, a raw file the app
+    /// develops itself comes back as the light of its scene.
+    func decodePhoto(_ url: URL, develop: Bool = false) async throws -> LoadedPhoto {
         guard let loader = photoLoader else { throw RendererError.noDevice }
         return try await Task.detached(priority: .userInitiated) {
-            try loader.load(url: url)
+            try loader.load(url: url, develop: develop)
         }.value
     }
 
-    func show(photo: LoadedPhoto) {
+    /// `keepingView` is for the same photo decoded another way: zoom and position stay.
+    func show(photo: LoadedPhoto, keepingView: Bool = false) {
         content = .photo(photo)
         forgetFrames()
         // Photos are sRGB; video is Rec.709. The layer's tag tells macOS which.
         tag(sRGB: true)
-        resetZoom()
+        if keepingView {
+            dirty = true
+        } else {
+            resetZoom()
+        }
     }
 
     func showVideo() {
@@ -396,7 +402,13 @@ final class ViewerController: NSObject, ObservableObject, MTKViewDelegate {
         publishLayout(view: view, transform: transform, hasImage: hasImage)
 
         var options = FrameOptions(settings: settings)
-        options.bypass = bypass
+        if bypass, let original = settings.original {
+            // A developed raw file is light, not a picture: its original is what the
+            // camera would have made of it.
+            options.settings = original
+        } else {
+            options.bypass = bypass
+        }
         options.overlayMask = bypass ? nil : overlayMask
         options.holdStill = holdsStill
         if case .video = content {

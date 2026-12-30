@@ -107,11 +107,15 @@ private struct InputSection: View {
         InspectorSection("Input") {
             LabeledRow("Profile") {
                 EVSDropdown(title: input.profile.displayName, label: "Profile") {
-                    InputProfile.allCases.map { profile in
-                        EVSMenuItem.action(profile.displayName, selected: profile == input.profile) {
-                            model.change { $0.input.profile = profile }
+                    // The raw profile is offered for the files the app develops itself.
+                    let develops = model.selectedItem?.isDevelopable ?? false
+                    return InputProfile.allCases
+                        .filter { $0 != .nikonRaw || develops || input.profile == .nikonRaw }
+                        .map { profile in
+                            EVSMenuItem.action(profile.displayName, selected: profile == input.profile) {
+                                model.change { $0.input.profile = profile }
+                            }
                         }
-                    }
                 }
             }
             LabeledRow("Conversion") {
@@ -130,19 +134,32 @@ private struct InputSection: View {
                     }
                 }
             }
-            // Always in place, and simply unavailable when it does not apply, so the
-            // rows below never jump.
-            LabeledRow("Gamut") {
-                EVSDropdown(title: input.gamut.displayName, label: "Gamut") {
-                    InputGamut.allCases.map { gamut in
-                        EVSMenuItem.action(gamut.displayName, selected: gamut == input.gamut) {
-                            model.change { $0.input.gamut = gamut }
+            // Always a row in this place, simply unavailable when it does not apply, so the
+            // rows below never jump. A raw file has its Picture Control here: the camera's
+            // own look, which a conversion LUT comes after.
+            if input.profile == .nikonRaw {
+                LabeledRow("Picture") {
+                    EVSDropdown(title: input.pictureControl.displayName, label: "Picture Control") {
+                        PictureControl.allCases.map { control in
+                            EVSMenuItem.action(control.displayName, selected: control == input.pictureControl) {
+                                model.change { $0.input.pictureControl = control }
+                            }
                         }
                     }
                 }
+            } else {
+                LabeledRow("Gamut") {
+                    EVSDropdown(title: input.gamut.displayName, label: "Gamut") {
+                        InputGamut.allCases.map { gamut in
+                            EVSMenuItem.action(gamut.displayName, selected: gamut == input.gamut) {
+                                model.change { $0.input.gamut = gamut }
+                            }
+                        }
+                    }
+                }
+                .disabled(!(input.profile.isLog && input.conversion == .builtIn))
             }
-            .disabled(!(input.profile.isLog && input.conversion == .builtIn))
-            if let camera = model.selectedItem?.camera {
+            if let camera = model.selectedItem?.memoryKey {
                 Text("Remembered for \(camera)")
                     .font(Theme.Typography.small)
                     .foregroundStyle(Theme.Palette.textQuiet)

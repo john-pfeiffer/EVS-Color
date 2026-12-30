@@ -296,3 +296,71 @@ extension NikonFile {
                                   blue: settings.whiteBalanceBlue ?? 1.5, orientation: orientation, sharpen: sharpen)
     }
 }
+
+/// A small picture for a list of files.
+public struct RawThumbnail {
+    public var width: Int
+    public var height: Int
+    /// Red, green, blue and alpha (255), a byte each, row by row from the top.
+    public var pixels: [UInt8]
+}
+
+extension NikonFile {
+    /// A small picture of the file as it opens in the app: through the Picture Control
+    /// the camera was set to, upright. Made from the sensor's values, so it needs
+    /// nothing but this file.
+    public func thumbnail(maxSize: Int = 320) throws -> RawThumbnail {
+        guard let camera else { throw NikonRawError.unsupported(model) }
+        let data = try sensor()
+        let control = settings.pictureControl ?? .standard
+        var gains = [max(settings.whiteBalanceRed ?? 2, 0.01), 1, max(settings.whiteBalanceBlue ?? 1.5, 0.01)]
+        let least = gains.min() ?? 1
+        gains = gains.map { $0 / least }
+        let full = Double(data.white - data.black) * RawDevelop.fullWell
+        let toRGB = camera.cameraToRec709
+
+        // One pixel from every block of photosites, each colour averaged over the block.
+        let left = min(camera.left, data.width / 4), top = min(camera.top, data.height / 4)
+        let cw = max(data.width - left - min(camera.right, data.width / 4), 2)
+        let ch = max(data.height - top - min(camera.bottom, data.height / 4), 2)
+        let block = max(2, ((max(cw, ch) + maxSize - 1) / max(maxSize, 1) + 1) / 2 * 2)
+        let tw = max(cw / block, 1), th = max(ch / block, 1)
+        let turned = orientation == 6 || orientation == 8
+        let ow = turned ? th : tw, oh = turned ? tw : th
+        var pixels = [UInt8](repeating: 255, count: ow * oh * 4)
+        for oy in 0..<oh {
+            for ox in 0..<ow {
+                var x = ox, y = oy
+                switch orientation {
+                case 3: x = tw - 1 - ox; y = th - 1 - oy
+                case 6: x = oy; y = th - 1 - ox
+                case 8: x = tw - 1 - oy; y = ox
+                default: break
+                }
+                var sums = [0.0, 0.0, 0.0], counts = [0.0, 0.0, 0.0]
+                let x0 = left + x * block, y0 = top + y * block
+                for sy in y0..<min(y0 + block, data.height) {
+                    for sx in x0..<min(x0 + block, data.width) {
+                        let colour = data.pattern[(sy & 1) * 2 + (sx & 1)]
+                        sums[colour] += Double(Int(data.values[sy * data.width + sx]) - data.black)
+                        counts[colour] += 1
+                    }
+                }
+                let r = sums[0] / max(counts[0], 1) * gains[0] / full
+                let g = sums[1] / max(counts[1], 1) * gains[1] / full
+                let b = sums[2] / max(counts[2], 1) * gains[2] / full
+                let white = Double(RawDevelop.sceneWhite)
+                let scene = Vec3(
+                    Float((toRGB[0, 0] * r + toRGB[0, 1] * g + toRGB[0, 2] * b) * white),
+                    Float((toRGB[1, 0] * r + toRGB[1, 1] * g + toRGB[1, 2] * b) * white),
+                    Float((toRGB[2, 0] * r + toRGB[2, 1] * g + toRGB[2, 2] * b) * white))
+                let c = control.render(scene)
+                let o = (oy * ow + ox) * 4
+                pixels[o] = UInt8((c.x * 255).rounded())
+                pixels[o + 1] = UInt8((c.y * 255).rounded())
+                pixels[o + 2] = UInt8((c.z * 255).rounded())
+            }
+        }
+        return RawThumbnail(width: ow, height: oh, pixels: pixels)
+    }
+}

@@ -867,6 +867,17 @@ public struct GradeSettings: Codable, Equatable {
     /// The same grade with the input, lens and speed sections of another — used when
     /// pasting a look onto footage from another camera, where what describes the footage
     /// should stay put.
+    /// What "show original" shows for a file that is not yet a picture, a developed raw
+    /// file: the picture its Picture Control makes of it, and nothing of the grade. Nil
+    /// for every other file, whose original is the file as it is.
+    public var original: GradeSettings? {
+        guard input.profile == .nikonRaw else { return nil }
+        var g = GradeSettings()
+        g.input.profile = .nikonRaw
+        g.input.pictureControl = input.pictureControl
+        return g
+    }
+
     public func keepingInput(of other: GradeSettings) -> GradeSettings {
         var g = self
         g.input = other.input

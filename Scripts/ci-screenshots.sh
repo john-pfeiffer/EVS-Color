@@ -77,7 +77,7 @@ with open(sys.argv[1], "w") as f:
 PY
 cp "$SUPPORT/LUTs/Warm Cool.cube" "$SUPPORT/LUTs/$LONG_LUT.cube"
 
-# seed <movie|photo|long|chart|gopro> <grades JSON, with the same words in capitals
+# seed <movie|photo|long|chart|gopro|raw> <grades JSON, with the same words in capitals
 # standing for the sample paths>
 seed() {
   python3 - "$SUPPORT" "$SAMPLES" "$1" "$2" "$LONG_NAME" <<'PY'
@@ -89,6 +89,7 @@ paths = {
     "LONG": os.path.join(samples, long_name),
     "CHART": os.path.join(samples, "sample-wide.png"),
     "GOPRO": os.path.join(samples, "sample-gopro.mov"),
+    "RAW": os.path.join(samples, "sample-d300.nef"),
 }
 data = json.loads(grades)
 files = [paths["MOVIE"], paths["PHOTO"]]
@@ -115,7 +116,8 @@ saved() {
   python3 - "$SUPPORT" "$SAMPLES" "$LONG_NAME" "$@" <<'PY'
 import json, os, sys
 support, samples, long_name, which = sys.argv[1:5]
-name = {"MOVIE": "sample-flog.mov", "PHOTO": "sample-photo.png", "LONG": long_name, "GOPRO": "sample-gopro.mov"}[which]
+name = {"MOVIE": "sample-flog.mov", "PHOTO": "sample-photo.png", "LONG": long_name, "GOPRO": "sample-gopro.mov",
+        "RAW": "sample-d300.nef"}[which]
 value = json.load(open(os.path.join(support, "grades.json"))).get(os.path.join(samples, name), {})
 for key in sys.argv[5:]:
     value = value[int(key)] if isinstance(value, list) else value.get(key, {})
@@ -172,6 +174,8 @@ place() {
   ORIGINAL_X=$(( LEFT_W - 187 ))
   FIELD_X=$(( CUR_W - 124 ))
   PROFILE_Y=198
+  # The third row of the Input section, 32 points a row: a raw file's Picture Control.
+  PICTURE_Y=$(( PROFILE_Y + 64 ))
   ZOOM_Y=404
   EXPOSURE_Y=484
   EXPOSURE_ZERO_X=$(( CUR_W - 148 ))
@@ -549,6 +553,47 @@ export_through_ui 7-video-export "sample-flog graded.mov"
 
 seed photo "$PHOTO_GRADE"
 export_through_ui 8-photo-export "sample-photo graded.jpg"
+
+# ---- A Nikon D300 raw file. The app develops it itself and opens it through the
+# Picture Control the camera was set to, which for the sample is Vivid.
+seed raw '{}'
+launch -inspectorTab grade
+sleep 2
+capture 8r-raw-as-shot
+# Another Picture Control from the menu: down from Vivid to Monochrome.
+pointer click "$FIELD_X" "$PICTURE_Y"
+press "$KEY_DOWN" 1
+capture 8s-raw-picture-controls
+press "$KEY_DOWN" 1
+press "$KEY_DOWN" 1
+press "$KEY_DOWN" 1
+press "$KEY_RETURN" 3
+capture 8t-raw-monochrome
+RAW_SAVED="profile $(saved RAW input profile), Picture Control $(saved RAW input pictureControl)"
+# The profile menu, which offers the raw profile for this file; then Standard from it,
+# which is the picture macOS makes of the file, if it can read it.
+pointer click "$FIELD_X" "$PROFILE_Y"
+press "$KEY_DOWN" 1
+capture 8u-raw-profiles
+press "$KEY_ESCAPE" 1
+quit_app
+echo "::notice title=Nikon D300 raw file::after choosing Monochrome in the menu the saved grade has $RAW_SAVED (expected profile 5, Picture Control monochrome)"
+
+# A raw file holds more of the highlights than a picture: two stops down, the sky
+# around the sun comes back. And the looks of the camera are in the LUT library.
+seed raw '{"RAW": {"input": {"profile": 5, "pictureControl": "landscape"}, "basic": {"exposure": -2}}}'
+launch -inspectorTab grade
+sleep 2
+capture 8v-raw-two-stops-down
+# Its original is the camera's picture: the Picture Control without the grade.
+grade_menu "Show Original"
+capture 8w-raw-original
+grade_menu "Show Graded" 1
+quit_app
+ls "$SUPPORT/LUTs" | grep -c "^Nikon D300 " | sed 's/^/Nikon D300 looks in the LUT library: /'
+
+seed raw '{"RAW": {"input": {"profile": 5, "pictureControl": "landscape"}, "basic": {"exposure": -0.5}}}'
+export_through_ui 8x-raw-export "sample-d300 graded.jpg"
 
 # ---- Content that tries to break the layout: a very long file name and LUT name, the
 # most masks a file can have, and the smallest window.

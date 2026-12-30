@@ -1,9 +1,9 @@
 # EVS Color
 
 A small, fast colour grading app for the Mac. It opens photos and video, converts
-log footage (Fujifilm F-Log, GoPro GP-Log) to a normal picture, straightens GoPro
-wide-angle video, and gives you a short list of controls, LUTs, a few effects and simple
-masks. Everything is drawn on the GPU, so a slider moves the picture on the next screen
+log footage (Fujifilm F-Log, GoPro GP-Log) to a normal picture, develops Nikon D300
+raw files with the camera's Picture Controls, straightens GoPro wide-angle video, and
+gives you a short list of controls, LUTs, a few effects and simple masks. Everything is drawn on the GPU, so a slider moves the picture on the next screen
 refresh.
 
 ![An F-Log clip converted and graded](Docs/screenshot-video.png)
@@ -39,7 +39,8 @@ The window has the picture on the left and the controls on the right, in three t
    GP-Log or GoPro Flat. The conversion to a normal picture is either the built-in
    one or a LUT of your choice, for example Fujifilm's official F-Log LUT. The app
    remembers the input settings per camera, so the next clip from the same camera
-   opens the same way.
+   opens the same way. A Nikon D300 raw file opens as **Nikon D300 RAW**, with the
+   Picture Control the camera was set to; more on that [below](#nikon-d300-raw-files).
 3. **Lens.** Takes the bend out of GoPro Wide, SuperView and HyperView, so the horizon
    and other straight lines are straight. A new GoPro clip that says it was shot in one
    of these opens straightened; for anything else, choose the lens yourself. More on
@@ -132,6 +133,50 @@ LUTs you import are copied into the app's library and stay available. Dropping a
 - The built-in conversion is this app's own tone curve. It is meant to look good,
   not to imitate any manufacturer's LUT.
 - Video is shown and exported as Rec.709, so what you see matches QuickTime Player.
+
+## Nikon D300 raw files
+
+The app develops the raw files (`.NEF`) of the Nikon D300 and D300S itself, from the
+values the sensor recorded, instead of taking the picture macOS makes of them.
+
+- **Picture Control.** A new raw file opens with the profile *Nikon D300 RAW* and the
+  Picture Control the camera was set to when the picture was taken: Standard, Neutral,
+  Vivid, Portrait, Landscape, or Monochrome with or without a yellow, orange, red or
+  green filter. Under **Input › Picture** you choose another one afterwards, as you
+  could have in the camera. A custom Picture Control opens as the one it was made from.
+- **Exposure, temperature and tint** work on the light the sensor recorded. Taking
+  exposure down opens up the bright end of the picture, as far as the sensor itself
+  was not full, and a change of white balance costs nothing.
+- **A conversion LUT**, if you choose one, comes after the Picture Control.
+- **Show original** shows what the camera would have made of the file: the Picture
+  Control and nothing of your grade.
+- **Raw and JPEG** from the same camera are remembered apart, so setting up the one
+  does not change how the other opens.
+- **The Standard profile** is still there for a raw file: it gives the picture macOS
+  makes of it, as before.
+- **As LUTs.** The same looks are in the LUT library as *Nikon D300 Standard*,
+  *Neutral*, *Vivid*, *Portrait*, *Landscape* and *Monochrome*, to use as a Look on
+  JPEGs and on footage from other cameras. They are ordinary `.cube` files (**Show LUT
+  Folder**), so other programs can use them too. One that you delete stays deleted.
+
+Nikon has never published LUTs or the recipe of its Picture Controls, so this is how
+close the app is, and where it is not:
+
+- **Reading the file is exact.** The sensor values the app reads are the same, bit
+  for bit, as those of the LibRaw library, checked on files from seven Nikon bodies:
+  12 and 14 bit, uncompressed, lossless and lossy.
+- **Standard is fitted to the camera's own pictures**: the JPEGs a D300 and a D700
+  put inside their raw files. On those two files the app's picture is typically
+  about 7 and 3 levels out of 255 away from the camera's. Two files is not many; with
+  raw and JPEG pairs of your own it can be made closer.
+- **Neutral and Vivid** have their strength of colour measured from one file each (a
+  D3 and a D90). Their contrast, and all of **Portrait, Landscape and the Monochrome
+  filters**, follow Nikon's description of them and are not measured.
+- **Not reproduced:** Active D-Lighting, which brightens the shadows of a picture in
+  the camera; the camera's noise reduction, so a high-ISO file is noisier than its
+  JPEG; lens corrections; and the fine-tuning of a Picture Control (sharpening,
+  contrast, brightness, saturation, hue) set in the camera.
+- **Other Nikon cameras** open as before, through macOS.
 
 ## Straightening GoPro footage
 
@@ -231,11 +276,11 @@ One Swift package, no Xcode project:
 
 | Target | What it is |
 | --- | --- |
-| `EVSColorCore` | The grade model, `.cube` parser, log curves, colour maths, the lens model and a CPU reference of the whole pipeline. Pure Swift; builds and tests on Linux. |
+| `EVSColorCore` | The grade model, `.cube` parser and writer, log curves, colour maths, the lens model, the Nikon raw decoder and Picture Controls, the library of saved grades and LUTs, and a CPU reference of the whole pipeline. Pure Swift; builds and tests on Linux. |
 | `EVSColorRender` | Metal renderer and shaders (compiled at run time from Swift strings), video frame textures, photo loading, photo and video export. |
 | `EVSColor` | The SwiftUI app. `DesignSystem/` holds the tokens (`Theme.swift`) and every control. |
-| `evs-ref` | A command-line tool that grades a PPM image through the CPU reference. |
-| `evs-sample` | Writes a sample photo, a short F-Log clip with audio and a chart of lines bent by a wide lens, for trying the app without camera files. |
+| `evs-ref` | A command-line tool that grades a PPM image or a Nikon D300 raw file through the CPU reference, and writes the Picture Controls as `.cube` files. |
+| `evs-sample` | Writes a sample photo, a short F-Log clip with audio, a chart of lines bent by a wide lens and a scene as a Nikon D300 raw file, for trying the app without camera files. |
 | `evs-pointer` | Sends real mouse moves, clicks and drags, so the GitHub build can exercise the interface. |
 
 ```bash

@@ -25,6 +25,9 @@ public struct LoadedPhoto {
     public let width: Int
     public let height: Int
     public let isRAW: Bool
+    /// The app developed the raw file itself: the texture holds the light of the scene,
+    /// for the "Nikon D300 RAW" profile, not yet a picture for a screen.
+    public let isDeveloped: Bool
 
     public var source: FrameSource {
         FrameSource(pixels: .rgb(texture), storedWidth: width, storedHeight: height)
@@ -54,8 +57,43 @@ public final class PhotoLoader {
         return depth
     }
 
+    /// A raw file the app develops itself, taken apart. Nil for every other file.
+    public static func developable(_ url: URL) -> NikonFile? {
+        guard NikonFile.hasRawExtension(url.lastPathComponent),
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              let file = try? NikonFile(data), file.canDevelop else { return nil }
+        return file
+    }
+
+    /// A raw file developed by the app: linear light, upright, as half floats.
+    private func developed(_ url: URL) -> LoadedPhoto? {
+        guard let file = PhotoLoader.developable(url), let picture = try? file.develop(),
+              picture.width <= 16384, picture.height <= 16384 else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: picture.width, height: picture.height, mipmapped: true)
+        d.usage = [.shaderRead, .renderTarget]
+        guard let texture = device.makeTexture(descriptor: d) else { return nil }
+        picture.pixels.withUnsafeBytes { bytes in
+            texture.replace(
+                region: MTLRegionMake2D(0, 0, picture.width, picture.height), mipmapLevel: 0,
+                withBytes: bytes.baseAddress!, bytesPerRow: picture.width * 8)
+        }
+        if let cb = queue?.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: texture)
+            blit.endEncoding()
+            cb.commit()
+        }
+        return LoadedPhoto(texture: texture, width: picture.width, height: picture.height, isRAW: true, isDeveloped: true)
+    }
+
     /// Loads the image upright (orientation applied) with sRGB-encoded values.
-    public func load(url: URL) throws -> LoadedPhoto {
+    ///
+    /// With `develop`, a raw file the app knows how to develop is developed by the app
+    /// instead: see `LoadedPhoto.isDeveloped`. Any other file loads as usual.
+    public func load(url: URL, develop: Bool = false) throws -> LoadedPhoto {
+        if develop, let photo = developed(url) {
+            return photo
+        }
         let raw = PhotoLoader.isRAW(url)
         var image: CIImage?
         if raw, let filter = CIRAWFilter(imageURL: url) {
@@ -97,7 +135,7 @@ public final class PhotoLoader {
             blit.endEncoding()
             cb.commit()
         }
-        return LoadedPhoto(texture: texture, width: w, height: h, isRAW: raw)
+        return LoadedPhoto(texture: texture, width: w, height: h, isRAW: raw, isDeveloped: false)
     }
 }
 

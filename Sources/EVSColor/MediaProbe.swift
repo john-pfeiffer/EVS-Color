@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import EVSColorCore
+import EVSColorRender
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -18,7 +19,18 @@ struct MediaItem: Identifiable, Equatable {
     var camera: String?
     /// The field of view a GoPro clip was shot in, when the file says.
     var recordedLens: GoProLens?
+    /// For a raw file the app develops itself: the Picture Control the camera was set to.
+    var rawControl: PictureControl?
     var thumbnail: NSImage?
+
+    /// The app develops this file itself, so it can have the "Nikon D300 RAW" profile.
+    var isDevelopable: Bool { rawControl != nil }
+
+    /// What this file's input settings are remembered under: its camera, and for a raw
+    /// file the camera's raw files.
+    var memoryKey: String? {
+        camera.map { CameraName.memoryKey(camera: $0, raw: isDevelopable) }
+    }
 
     var name: String { url.lastPathComponent }
 
@@ -57,6 +69,13 @@ enum MediaProbe {
         return out
     }
 
+    /// For a raw file the app develops itself: its camera and the Picture Control it
+    /// was taken with. Nil for every other file.
+    static func raw(of url: URL, kind: MediaKind) -> (camera: String, control: PictureControl)? {
+        guard kind == .photo, let file = PhotoLoader.developable(url) else { return nil }
+        return (file.cameraName, file.settings.pictureControl ?? .standard)
+    }
+
     static func camera(of url: URL, kind: MediaKind) async -> String? {
         var make: String?
         var model: String?
@@ -83,13 +102,7 @@ enum MediaProbe {
                 }
             }
         }
-        let cleanMake = make?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let cleanModel = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !cleanModel.isEmpty {
-            if cleanMake.isEmpty || cleanModel.lowercased().hasPrefix(cleanMake.lowercased()) { return cleanModel }
-            return cleanMake + " " + cleanModel
-        }
-        if !cleanMake.isEmpty { return cleanMake }
+        if let name = CameraName.display(make: make, model: model) { return name }
         return cameraFromFileName(url.deletingPathExtension().lastPathComponent)
     }
 
@@ -123,7 +136,10 @@ enum MediaProbe {
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 320,
             ]
-            if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            if let made = rawThumbnail(of: url) {
+                // A raw file the app develops: as it will open, not as macOS sees it.
+                image = made
+            } else if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
                 image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
             } else {
                 image = nil
@@ -136,5 +152,15 @@ enum MediaProbe {
         }
         guard let image else { return nil }
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
+    private static func rawThumbnail(of url: URL) -> CGImage? {
+        guard let small = try? PhotoLoader.developable(url)?.thumbnail(maxSize: 320),
+              let provider = CGDataProvider(data: Data(small.pixels) as CFData),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        return CGImage(
+            width: small.width, height: small.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: small.width * 4,
+            space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }

@@ -8,6 +8,8 @@ import Foundation
 //           [--look look.cube] [--tech tech.cube] [--exposure-offset stops]
 //   evs-ref in.nef out.ppm [--picture-control standard|neutral|vivid|...] [--settings ...]
 //   evs-ref --cubes folder     writes the Picture Controls as .cube looks
+//   evs-ref --sample-raw file.nef [--picture-control vivid]
+//                              writes a made-up scene as a Nikon D300 raw file
 //
 // A raw file is developed by the app's own decoder and opens with the Picture Control
 // the camera was set to, as it does in the app.
@@ -90,6 +92,7 @@ var exposureOffset: Float = 0
 var dumpSimulated: String?
 var pictureControl: PictureControl?
 var cubesFolder: String?
+var sampleRaw: String?
 
 while !args.isEmpty {
     let a = args.removeFirst()
@@ -118,6 +121,7 @@ while !args.isEmpty {
         }
         pictureControl = control
     case "--cubes": cubesFolder = value()
+    case "--sample-raw": sampleRaw = value()
     default: positional.append(a)
     }
 }
@@ -127,6 +131,11 @@ if let folder = cubesFolder {
         let path = folder + "/" + control.lutName + ".cube"
         guard FileManager.default.createFile(atPath: path, contents: Data(control.cube().cubeFileText().utf8)) else { fail("cannot write \(path)") }
     }
+    exit(0)
+}
+if let path = sampleRaw {
+    let file = SampleScene(width: 1500, height: 1000).nikonRaw(pictureControl: pictureControl ?? .standard)
+    guard FileManager.default.createFile(atPath: path, contents: file) else { fail("cannot write \(path)") }
     exit(0)
 }
 guard positional.count == 2 else {
