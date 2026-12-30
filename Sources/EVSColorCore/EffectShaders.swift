@@ -219,7 +219,7 @@ enum EffectShaders {
                                       texture2d<float> copy6 [[texture(12)]],
                                       sampler lin [[sampler(0)]]) {
         float2 uv = clamp(in.pos.xy * u.viewA.xy + u.viewA.zw, float2(0.0), float2(1.0));
-        float2 footprint;
+        float2 footprint = float2(0.0);
         float2 at = evs_recorded(lensTable, uv, footprint, u);
         int profile = int(u.inputA.x + 0.5);
         int copies = int(u.echoA.x + 0.5);

@@ -139,29 +139,7 @@ public final class PhotoLoader {
     }
 }
 
-public enum PhotoFormat: String, CaseIterable, Identifiable, Codable {
-    case jpeg, heic, tiff, png
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .jpeg: return "JPEG"
-        case .heic: return "HEIC"
-        case .tiff: return "TIFF (16-bit)"
-        case .png: return "PNG"
-        }
-    }
-
-    public var fileExtension: String {
-        switch self {
-        case .jpeg: return "jpg"
-        case .heic: return "heic"
-        case .tiff: return "tif"
-        case .png: return "png"
-        }
-    }
-
+extension PhotoFormat {
     var type: UTType {
         switch self {
         case .jpeg: return .jpeg

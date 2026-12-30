@@ -82,6 +82,3 @@ jobs:
           name: EVS-Color
           path: build/EVS-Color.zip
           if-no-files-found: error
-
-  # The colour core (the grade, the raw decoder, the CPU reference of the pipeline) is
-  # plain Swift. It is built and tested where the Windows app runs, and on Linux.

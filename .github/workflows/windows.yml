@@ -15,6 +15,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The colour core (the grade, the raw decoder, the CPU reference of the pipeline) is
+  # plain Swift, and what the Windows app adds builds on Linux as well, without the part
+  # that talks to Windows.
   linux:
     runs-on: ubuntu-latest
     container: swift:6.2
@@ -76,3 +79,8 @@ jobs:
           Scripts/ci-run.sh swift test
           SUMMARY="$(grep -E "Executed [0-9]+ tests" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^[[:space:]]*//')"
           echo "::notice title=Tests windows::${SUMMARY:-no summary found}"
+          # What the Direct3D tests say about themselves: here they run on Windows' own
+          # software renderer, the same on every machine.
+          NOTE="$(grep -E "EVS-NOTE" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^.*EVS-NOTE //')"
+          SKIPPED="$(grep -cE "^Test Case .* skipped" "$RUNNER_TEMP/ci-run.log" || true)"
+          echo "::notice title=Direct3D windows::${NOTE:-no shaders were compiled}; $SKIPPED tests skipped"

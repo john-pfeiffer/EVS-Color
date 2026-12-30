@@ -46,86 +46,15 @@ public struct FrameSource {
     public var displayWidth: Int { quarterTurns % 2 == 1 ? storedHeight : storedWidth }
     public var displayHeight: Int { quarterTurns % 2 == 1 ? storedWidth : storedHeight }
     public var aspect: Float { Float(displayWidth) / Float(max(displayHeight, 1)) }
-}
 
-/// Where the picture sits in the render target.
-public struct ViewTransform: Equatable {
-    /// Target pixels per picture pixel.
-    public var scale: Double
-    /// Target pixel position of the picture's top-left corner.
-    public var originX: Double
-    public var originY: Double
-
-    public init(scale: Double, originX: Double, originY: Double) {
-        self.scale = scale
-        self.originX = originX
-        self.originY = originY
+    /// The frame without its pixels.
+    public var shape: FrameShape {
+        var shape = FrameShape(storedWidth: storedWidth, storedHeight: storedHeight, quarterTurns: quarterTurns, primaries: primaries)
+        if case .yuv(_, _, let rows, let offset) = pixels {
+            shape.yuv = FrameShape.YUV(rows: rows, chromaOffset: offset)
+        }
+        return shape
     }
-
-    /// The picture filling a target of exactly its own display size.
-    public static let identity = ViewTransform(scale: 1, originX: 0, originY: 0)
-
-    /// Scale and centre a picture inside a target, leaving `padding` pixels around it.
-    public static func fit(imageWidth: Int, imageHeight: Int, targetWidth: Double, targetHeight: Double, padding: Double = 0) -> ViewTransform {
-        let availW = max(targetWidth - padding * 2, 1), availH = max(targetHeight - padding * 2, 1)
-        let s = min(availW / Double(max(imageWidth, 1)), availH / Double(max(imageHeight, 1)))
-        return ViewTransform(
-            scale: s,
-            originX: (targetWidth - Double(imageWidth) * s) / 2,
-            originY: (targetHeight - Double(imageHeight) * s) / 2)
-    }
-}
-
-public struct FrameOptions {
-    public var settings: GradeSettings
-    /// Show the source without the grade (before/after).
-    public var bypass = false
-    /// Mask whose coverage is drawn over the picture.
-    public var overlayMask: UUID?
-    /// Keeps the camera still, whatever shakes it: to work on a mask, whose handles belong
-    /// to the picture.
-    public var holdStill = false
-    /// Seconds from the start of the clip to this frame, or nil for a photo. Everything
-    /// that changes from frame to frame follows from it, so a frame looks the same in the
-    /// viewer and in the exported file.
-    public var time: Double?
-    /// Seconds on the clock when this frame is shown, where a change of speed makes that
-    /// another time than `time`. What moves by itself (a shaking camera, dirt, a glitch,
-    /// grain) goes by the clock, so slow motion does not slow it down as well. Nil when
-    /// the clip plays as it was shot.
-    public var played: Double?
-    /// Amplitude of the output dither: about one code value of the target.
-    public var ditherAmplitude: Float = 1.0 / 1023.0
-    /// Grey level around the picture.
-    public var background: Float = 0.11
-    public var wantsHistogram = false
-
-    public init(settings: GradeSettings) {
-        self.settings = settings
-    }
-
-    /// The time to work out movement from: also for a photo, or a frame whose time is unknown.
-    var moment: Double {
-        guard let time = played ?? time, time.isFinite else { return 0 }
-        return max(time, 0)
-    }
-
-    /// A whole number of its own for every frame of a clip.
-    var frameNumber: Int {
-        Int((moment * 1000).rounded()) % 1_000_000
-    }
-}
-
-/// Luma and RGB histograms of the graded frame, 256 bins each, normalised to 0…1.
-public struct Histogram: Equatable {
-    public var red: [Float]
-    public var green: [Float]
-    public var blue: [Float]
-    public var luma: [Float]
-
-    public static let empty = Histogram(
-        red: [Float](repeating: 0, count: 256), green: [Float](repeating: 0, count: 256),
-        blue: [Float](repeating: 0, count: 256), luma: [Float](repeating: 0, count: 256))
 }
 
 /// The Metal pipeline: source frame + grade settings in, graded picture out.
@@ -171,7 +100,7 @@ public final class Renderer {
     private let history = FrameHistory()
 
     /// Longest side of the buffer the blur and glow effects are built from.
-    public static let effectsBufferSize = 960
+    public static let effectsBufferSize = FramePlan.effectsBufferSize
 
     /// Called on the main queue when a requested histogram is ready.
     public var onHistogram: ((Histogram) -> Void)?
@@ -337,7 +266,7 @@ public final class Renderer {
     }
 
     /// Deepest pyramid level the effects sample (the blur blends levels 6 and 7).
-    static let maxPyramidLevel = 7
+    static let maxPyramidLevel = FramePlan.maxPyramidLevel
 
     private func makeTarget(width: Int, height: Int, mipmapped: Bool) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: mipmapped)
@@ -374,9 +303,7 @@ public final class Renderer {
 
     /// Size of the effects buffer for a picture of the given display size.
     public static func effectsSize(displayWidth: Int, displayHeight: Int) -> (width: Int, height: Int) {
-        let longest = max(displayWidth, displayHeight, 1)
-        let s = min(1.0, Double(effectsBufferSize) / Double(longest))
-        return (max(Int((Double(displayWidth) * s).rounded()), 1), max(Int((Double(displayHeight) * s).rounded()), 1))
+        FramePlan.effectsSize(displayWidth: displayWidth, displayHeight: displayHeight)
     }
 
     private func ensureEffectTextures(width: Int, height: Int, haze: Bool) throws {
@@ -407,135 +334,14 @@ public final class Renderer {
 
     // MARK: - Rendering
 
-    /// What moves by itself, at this moment of the clip. A photo has no time: the camera
-    /// stands still, and a glitch shows in full.
-    private func addMotion(to u: inout GradeUniforms, options: FrameOptions, aspect: Double) {
-        let s = options.settings
-        let time = options.moment
-        if options.time != nil, !options.holdStill, s.shake.isOn || s.film.isOn {
-            let pose = EffectMotion.pose(s, at: time)
-            let shown = EffectMotion.crop(for: EffectMotion.furthest(s), aspect: aspect)
-            u[.poseA] = Vec4(Float(pose.x), Float(pose.y), Float(cos(pose.angle) * shown), Float(sin(pose.angle) * shown))
-            u[.poseB] = Vec4(1, 0, 0, 0)
-        }
-        u[.filmA] = Vec4(
-            options.time == nil ? 0 : Float(EffectMotion.flicker(s.film, at: time)),
-            Float(EffectMotion.filmMarks(s.film, at: time, aspect: aspect).count),
-            Float(EffectMotion.leaks(s.leaks, at: time, aspect: aspect).count), 0)
-        if s.glitch.isOn {
-            let burst = options.time == nil
-                ? EffectMotion.Burst(strength: 0.8, pattern: 7919 * Int(s.glitch.variation.rounded()) % 100_003)
-                : EffectMotion.burst(s.glitch, at: time)
-            let amount = s.glitch.amount / 100
-            u[.glitchA] = Vec4(
-                Float(burst.strength * pow(amount, 0.8)), Float(burst.pattern),
-                Float(GlitchStyle.allCases.firstIndex(of: s.glitch.style) ?? 0), Float(amount))
-            // Kept small enough for the shader's single precision.
-            u[.glitchB] = Vec4(
-                Float(time.truncatingRemainder(dividingBy: 1000)), Float(options.frameNumber),
-                Float((s.glitch.variation.rounded() * 0.618).truncatingRemainder(dividingBy: 1)),
-                Float(EffectMotion.scale(s.glitch.size)))
-        }
-    }
-
-    /// The dirt on the film, three rows of numbers for each mark, and then the leaks, two
-    /// rows each.
-    static func marks(_ options: FrameOptions, aspect: Double) -> [Vec4] {
-        let time = options.moment
-        var rows: [Vec4] = []
-        for m in EffectMotion.filmMarks(options.settings.film, at: time, aspect: aspect) {
-            rows.append(Vec4(Float(m.x), Float(m.y), Float(m.size), Float(m.angle)))
-            rows.append(Vec4(Float(m.kind.rawValue), Float(m.bend), Float(m.strength), Float(m.seed)))
-            rows.append(Vec4(Float(m.width), Float(m.tone), 0, 0))
-        }
-        for (i, l) in EffectMotion.leaks(options.settings.leaks, at: time, aspect: aspect).enumerated() {
-            rows.append(Vec4(Float(l.x), Float(l.y), Float(cos(l.angle)), Float(sin(l.angle))))
-            rows.append(Vec4(Float(1 / l.length), Float(1 / l.width), Float(l.strength), Float(i) * 2.4 + Float(options.settings.leaks.variation.rounded())))
-        }
-        return rows
-    }
-
-    /// Time the shutter is open, for the blur of a camera shake.
-    static let shutter = 1.0 / 60
-
     /// Builds the complete uniform block for a frame.
     public func uniforms(for source: FrameSource, options: FrameOptions, view: ViewTransform,
                          effectsSize: (width: Int, height: Int)) -> GradeUniforms {
-        let context = GradeContext(
-            aspect: source.aspect, sourcePrimaries: source.primaries,
-            techLUT: techInfo, lookLUT: lookInfo)
-        var u = GradeUniforms.make(settings: options.settings, context: context, overlayMask: options.overlayMask)
-
-        var frameA = u[.frameA]
-        frameA.y = options.bypass ? 1 : 0
-        var chromaOffset = SIMD2<Float>(0, 0)
-        switch source.pixels {
-        case .rgb:
-            frameA.z = 0
-        case .yuv(_, _, let rows, let offset):
-            frameA.z = 1
-            u[.yuvR] = rows[0]
-            u[.yuvG] = rows[1]
-            u[.yuvB] = rows[2]
-            chromaOffset = offset
-        }
-        u[.frameA] = frameA
-
-        let dw = Double(source.displayWidth), dh = Double(source.displayHeight)
-        let sx = 1 / (dw * view.scale), sy = 1 / (dh * view.scale)
-        u[.viewA] = Vec4(Float(sx), Float(sy), Float(-view.originX * sx), Float(-view.originY * sy))
-        u[.imageSize] = Vec4(Float(source.storedWidth), Float(source.storedHeight),
-                             1 / Float(source.storedWidth), 1 / Float(source.storedHeight))
-        u[.smallSize] = Vec4(Float(effectsSize.width), Float(effectsSize.height),
-                             1 / Float(effectsSize.width), 1 / Float(effectsSize.height))
-        // The grain moves on by whole grains, few enough that positions stay exact.
-        var grain = u[.grainA]
-        grain.z = Float(options.frameNumber % 1021)
-        grain.w = options.ditherAmplitude
-        u[.grainA] = grain
-        // Noise keeps its size against the picture, whatever the resolution.
-        var noise = u[.noiseA]
-        noise.y *= Float(max(dh / 1080, 1))
-        noise.w = Float(options.frameNumber)
-        u[.noiseA] = noise
-        u[.noiseB] = Vec4(Float(1 / max(view.scale, 1e-6)), 0, 0, 0)
-        if !options.bypass {
-            addMotion(to: &u, options: options, aspect: Double(source.aspect))
-        }
-        u[.outA] = Vec4(options.background, chromaOffset.x, chromaOffset.y, Float(source.quarterTurns))
-        return u
+        FramePlan.uniforms(for: source.shape, options: options, view: view, effectsSize: effectsSize,
+                           techLUT: techInfo, lookLUT: lookInfo)
     }
 
-    /// The grid a prepared picture is drawn on.
-    struct StageGrid: Equatable {
-        var width: Int
-        var height: Int
-        /// Pixel of the prepared texture → picture uv, like `viewA`.
-        var view: Vec4
-        /// Picture uv → uv in the prepared texture, like `stageMap`.
-        var map: Vec4
-
-        /// A picture shown smaller than it is gets prepared on the target's own pixels, so
-        /// reading it back changes nothing. Zoomed in, it is prepared at its own size.
-        init(source: FrameSource, view: ViewTransform) {
-            let dw = Double(source.displayWidth), dh = Double(source.displayHeight)
-            guard view.scale < 1 || view.originX != 0 || view.originY != 0, view.scale <= 1 else {
-                width = source.displayWidth
-                height = source.displayHeight
-                self.view = Vec4(Float(1 / dw), Float(1 / dh), 0, 0)
-                map = Vec4(1, 1, 0, 0)
-                return
-            }
-            let w = dw * view.scale, h = dh * view.scale
-            let left = view.originX - view.originX.rounded(.down), top = view.originY - view.originY.rounded(.down)
-            width = max(Int((left + w - 0.001).rounded(.up)), 1)
-            height = max(Int((top + h - 0.001).rounded(.up)), 1)
-            self.view = Vec4(Float(1 / w), Float(1 / h), Float(-left / w), Float(-top / h))
-            map = Vec4(Float(w / Double(width)), Float(h / Double(height)), Float(left / Double(width)), Float(top / Double(height)))
-        }
-    }
-
-    private func makeStage(_ grid: StageGrid, levels: Int) throws -> MTLTexture {
+    private func makeStage(_ grid: FramePlan.StageGrid, levels: Int) throws -> MTLTexture {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: grid.width, height: grid.height, mipmapped: levels > 1)
         d.mipmapLevelCount = min(d.mipmapLevelCount, levels)
         d.usage = [.renderTarget, .shaderRead]
@@ -546,7 +352,7 @@ public final class Renderer {
 
     /// Makes sure there are `count` prepared pictures to draw into, with enough smaller
     /// levels to read them at the effects buffer's size.
-    private func ensureStage(_ grid: StageGrid, count: Int, levels: Int) throws {
+    private func ensureStage(_ grid: FramePlan.StageGrid, count: Int, levels: Int) throws {
         if let t = stage.first, t.width != grid.width || t.height != grid.height || t.mipmapLevelCount < levels {
             stage = []
             stageLevels = []
@@ -560,12 +366,6 @@ public final class Renderer {
             stage.removeLast(stage.count - count)
             stageLevels.removeLast(stageLevels.count - count)
         }
-    }
-
-    /// Passes of eight samples each that a blur takes to be smooth, when it moves the
-    /// picture by at most `reach` pixels.
-    static func blurPasses(reach: Double) -> Int {
-        reach <= 8 ? 1 : reach <= 64 ? 2 : reach <= 800 ? 3 : 4
     }
 
     /// Encodes every pass needed to draw `source` into `target`.
@@ -598,10 +398,10 @@ public final class Renderer {
         let blurOn = !options.bypass && settings.blur.isOn
         let splitOn = !options.bypass && settings.colorSplit.isOn
         let glitchOn = !options.bypass && settings.glitch.isOn
-        let marks = options.bypass ? [] : Renderer.marks(options, aspect: Double(source.aspect))
+        let marks = options.bypass ? [] : FramePlan.marks(options, aspect: Double(source.aspect))
 
         // The prepared picture is at most this many times larger than the effects buffer.
-        let grid = StageGrid(source: source, view: view)
+        let grid = FramePlan.StageGrid(source: source.shape, view: view)
         let shrink = Double(max(grid.width, grid.height)) / Double(max(fx.width, fx.height))
         let levels = needsSmall && shrink > 1.25 ? Int(log2(shrink).rounded(.up)) + 1 : 1
 
@@ -642,12 +442,12 @@ public final class Renderer {
         }
 
         // --- The graded picture, for the effects that need all of it --------------------
-        var smears = options.bypass ? [] : shakeSmear(options, aspect: Double(source.aspect), height: Double(grid.height)).map { [$0] } ?? []
+        var smears = options.bypass ? [] : FramePlan.shakeSmear(options, aspect: Double(source.aspect), height: Double(grid.height)).map { [$0] } ?? []
         if blurOn {
-            let reach = settings.blur.travel * blurReach(settings.blur, aspect: Double(source.aspect))
-            smears.append(Smear(
+            let reach = settings.blur.travel * FramePlan.blurReach(settings.blur, aspect: Double(source.aspect))
+            smears.append(FramePlan.Smear(
                 a: u[.blurA], b: u[.blurB], travel: settings.blur.travel,
-                passes: Renderer.blurPasses(reach: reach * Double(grid.height))))
+                passes: FramePlan.blurPasses(reach: reach * Double(grid.height))))
         }
         if !smears.isEmpty || splitOn {
             try ensureStage(grid, count: smears.isEmpty ? 1 : 2, levels: levels)
@@ -750,49 +550,15 @@ public final class Renderer {
         try runPass(cb, target: target, fragment: "evs_glitch_fragment", uniforms: u, textures: [finished])
     }
 
-    /// One smooth blur along a movement, in a number of passes.
-    private struct Smear {
-        /// What the shader gets as `blurA` and `blurB`.
-        var a: Vec4
-        var b: Vec4
-        var travel: Double
-        var passes: Int
-    }
-
-    /// The blur a shaken camera leaves in this frame: how far it moves while the shutter
-    /// is open. Nil when that is less than a pixel.
-    private func shakeSmear(_ options: FrameOptions, aspect: Double, height: Double) -> Smear? {
-        let shake = options.settings.shake
-        guard shake.isOn, !options.holdStill, options.time != nil else { return nil }
-        let time = options.moment
-        let half = Renderer.shutter / 2
-        let from = EffectMotion.shake(shake, at: time - half), to = EffectMotion.shake(shake, at: time + half)
-        let shown = EffectMotion.crop(for: EffectMotion.furthest(options.settings), aspect: aspect)
-        let x = (to.x - from.x) / shown, y = (to.y - from.y) / shown, turn = to.angle - from.angle
-        let reach = ((x * x + y * y).squareRoot() + abs(turn) * 0.5 * (aspect * aspect + 1).squareRoot()) * height
-        guard reach > 0.75 else { return nil }
-        return Smear(a: Vec4(0.5, 0.5, 3, 0), b: Vec4(Float(x), Float(y), Float(turn), 0), travel: 1,
-                     passes: Renderer.blurPasses(reach: reach))
-    }
-
-    /// The furthest any point is from the still point of a blur, in picture heights: what
-    /// its travel is multiplied by to give a distance.
-    private func blurReach(_ blur: BlurSettings, aspect: Double) -> Double {
-        guard blur.style.hasCenter else { return 1 }
-        let x = max(abs(blur.centerX), abs(1 - blur.centerX)) * aspect
-        let y = max(abs(blur.centerY), abs(1 - blur.centerY))
-        return (x * x + y * y).squareRoot()
-    }
-
     // MARK: - Earlier frames
 
     /// Times of the earlier frames an echo shows.
     public static func echoTimes(_ echo: EchoSettings, at time: Double) -> [Double] {
-        (1...echo.copyCount).map { time - Double($0) * echo.interval }
+        FramePlan.echoTimes(echo, at: time)
     }
 
     /// Longest time between two frames that still counts as the clip simply running on.
-    private static let longestStep = 0.07
+    private static let longestStep = FramePlan.longestStep
 
     /// True when the frames an echo needs at `time` are not all here, because the viewer
     /// jumped to a new place in the clip.
@@ -895,25 +661,7 @@ public final class Renderer {
     }
 
     static func histogram(halfPixels: UnsafeBufferPointer<UInt16>) -> Histogram {
-        var r = [Float](repeating: 0, count: 256), g = r, b = r, l = r
-        let count = halfPixels.count / 4
-        for i in 0..<count {
-            let pr = HalfFloat.toFloat(halfPixels[i * 4])
-            let pg = HalfFloat.toFloat(halfPixels[i * 4 + 1])
-            let pb = HalfFloat.toFloat(halfPixels[i * 4 + 2])
-            let luma = pr * 0.2126 + pg * 0.7152 + pb * 0.0722
-            r[min(max(Int(pr * 255 + 0.5), 0), 255)] += 1
-            g[min(max(Int(pg * 255 + 0.5), 0), 255)] += 1
-            b[min(max(Int(pb * 255 + 0.5), 0), 255)] += 1
-            l[min(max(Int(luma * 255 + 0.5), 0), 255)] += 1
-        }
-        // Normalise against the tallest interior bin so a clipped spike at either end
-        // does not flatten everything else.
-        var peak: Float = 1
-        for i in 1..<255 { peak = max(peak, r[i], g[i], b[i], l[i]) }
-        let s = 1 / peak
-        func norm(_ a: [Float]) -> [Float] { a.map { min($0 * s, 1) } }
-        return Histogram(red: norm(r), green: norm(g), blue: norm(b), luma: norm(l))
+        Histogram.of(halfPixels: halfPixels)
     }
 
     // MARK: - Convenience
