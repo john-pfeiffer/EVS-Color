@@ -39,6 +39,7 @@ extension App {
             let offset = ui.beginScroll("inspector", page, content: gradeHeight)
             var column = Column(x: page.x + Theme.x4, w: page.w - Theme.x4 * 2, y: page.y - offset)
             inputSection(&column, enabled: enabled)
+            lensSection(&column, enabled: enabled)
             lightSection(&column, enabled: enabled)
             colourSection(&column, enabled: enabled)
             mixerSection(&column, enabled: enabled)
@@ -228,6 +229,29 @@ extension App {
         if let camera = model.selectedItem?.memoryKey {
             ui.label("Remembered for \(camera)", column.row(20), size: 11, weight: Theme.regular, Theme.textQuiet)
         }
+        endSection(&column)
+    }
+
+    /// Takes the bend of a GoPro's lens out of the picture.
+    private func lensSection(_ column: inout Column, enabled: Bool) {
+        let lens = model.grade.lens
+        // A photo does not say which lens setting it was shot with: it starts as shot.
+        let start = LensSettings()
+        let usual = LensSettings(mode: lens.mode)
+        if heading(&column, "Lens", reset: "lens.reset", modified: lens != start, enabled: enabled) {
+            model.change { $0.lens = start }
+        }
+        choose("lens.mode", labeled(&column, "Straighten", enabled: enabled), LensMode.allCases, current: lens.mode, title: \.displayName,
+               enabled: enabled) { [self] mode in
+            // Each lens has its own framing to start from. Choosing the one already in
+            // use changes nothing.
+            if mode != model.grade.lens.mode {
+                model.change { $0.lens = LensSettings(mode: mode) }
+            }
+        }
+        let straightens = enabled && lens.mode != .off
+        gradeSlider(&column, "lens.amount", "Amount", \.lens.amount, range: 0...100, standard: usual.amount, enabled: straightens)
+        gradeSlider(&column, "lens.zoom", "Zoom", \.lens.zoom, range: 0...100, standard: usual.zoom, enabled: straightens)
         endSection(&column)
     }
 

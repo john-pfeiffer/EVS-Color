@@ -178,6 +178,9 @@ void evs_window_wake(EVSWindow *window);
 void evs_window_origin(EVSWindow *window, int *x, int *y);
 // Shows the pointer that says "wait" over the window, or the usual one again.
 void evs_window_set_busy(EVSWindow *window, int busy);
+// The whole of the screen the window is on, without title or menu bar, and back to the
+// window it was. The shortcuts of the menu go on working.
+void evs_window_set_fullscreen(EVSWindow *window, int fullScreen);
 // The next thing that happened. With `wait` it waits for one; without, `kind` is
 // EVSEventNone when there is none. 0 once the app is to end.
 int evs_window_next_event(EVSWindow *window, EVSEvent *event, int wait);

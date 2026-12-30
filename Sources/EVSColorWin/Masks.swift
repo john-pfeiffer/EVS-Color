@@ -14,7 +14,7 @@ extension App {
     /// The selected mask, while the Masks page is open: only then is it outlined and can
     /// it be dragged, so that it never gets in the way of judging the picture.
     var editableMask: MaskLayer? {
-        inspectorTab == 2 && !model.showOriginal ? model.selectedMask : nil
+        inspectorTab == 2 && isInspectorInView && !model.showOriginal ? model.selectedMask : nil
     }
 
     /// The mask whose area the picture shows in red.
@@ -25,7 +25,7 @@ extension App {
     /// The centre of a zoom or spin blur while the Effects page is open.
     private var editableBlurCenter: MaskPoint? {
         let blur = model.grade.blur
-        guard inspectorTab == 1, !model.showOriginal, blur.isOn, blur.style.hasCenter else { return nil }
+        guard inspectorTab == 1, isInspectorInView, !model.showOriginal, blur.isOn, blur.style.hasCenter else { return nil }
         return MaskPoint(x: blur.centerX, y: blur.centerY)
     }
 

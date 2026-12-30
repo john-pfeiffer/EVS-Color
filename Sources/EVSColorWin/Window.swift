@@ -118,6 +118,11 @@ final class Window {
         evs_window_set_busy(pointer, busy ? 1 : 0)
     }
 
+    /// The whole screen without title or menu bar, or the window it was.
+    func setFullScreen(_ fullScreen: Bool) {
+        evs_window_set_fullscreen(pointer, fullScreen ? 1 : 0)
+    }
+
     /// The next thing that happened, or nil once the app is to end. Without `wait`,
     /// an event of kind `EVSEventNone` when nothing has.
     func nextEvent(wait: Bool) -> EVSEvent? {

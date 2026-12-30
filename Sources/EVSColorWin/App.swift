@@ -10,6 +10,7 @@ enum Command: Int {
     case copyGrade, pasteAll, pasteGrade, pasteEffects, pasteMasks, resetGrade, selectAll, savePreset, showOriginal
     case zoomFit, zoomActual, zoomIn, zoomOut
     case showLUTFolder
+    case focusMode
 
     /// Presets in a menu are numbered from here on.
     static let presetBase = 1000
@@ -40,6 +41,13 @@ final class App {
     var gradeHeight: Float = 0
     var effectsHeight: Float = 0
     var masksHeight: Float = 0
+    /// Only the picture is on screen, which is all of the screen. The panels come in
+    /// from the right and the bottom edge while the pointer is there.
+    var focus = false
+    private var inspectorRevealed = false
+    private var stripRevealed = false
+    private var focusHints = 0
+    var isInspectorInView: Bool { !focus || inspectorRevealed }
     /// The handle on the picture that is under the pointer, and the one being dragged.
     var hoveredHandle: PictureHandle?
     var draggedHandle: PictureHandle?
@@ -219,6 +227,11 @@ final class App {
             return
         }
         switch code {
+        case 27 where panel == nil && focus:
+            // Escape leaves focus mode, as it leaves a full-screen video anywhere else.
+            if !repeats {
+                setFocus(false)
+            }
         case 27:
             closePanel()
         case 13 where panel == .export:
@@ -235,6 +248,21 @@ final class App {
     private func closePanel() {
         panel = nil
         ui.focus = nil
+    }
+
+    private func setFocus(_ on: Bool) {
+        guard on != focus else { return }
+        focus = on
+        inspectorRevealed = false
+        stripRevealed = false
+        viewer.fillsView = on
+        window.setFullScreen(on)
+        if on, focusHints < 2 {
+            // The first times, says where the controls have gone.
+            focusHints += 1
+            model.showToast(Toast(text: "Controls are at the right and bottom edges. Esc leaves.", actionTitle: nil, action: nil, until: Date()),
+                            for: 6)
+        }
     }
 
     // MARK: - Commands
@@ -258,6 +286,7 @@ final class App {
             (control, key("1"), Command.zoomActual.rawValue),
             (control, 0xBB, Command.zoomIn.rawValue),
             (control, 0xBD, Command.zoomOut.rawValue),
+            (0, 0x7A, Command.focusMode.rawValue),
         ]
     }()
 
@@ -305,6 +334,8 @@ final class App {
                 .item("&Actual Size\tCtrl+1", Command.zoomActual.rawValue, disabled: !viewer.hasImage),
                 .item("Zoom &In\tCtrl+=", Command.zoomIn.rawValue, disabled: !viewer.hasImage),
                 .item("Zoom &Out\tCtrl+-", Command.zoomOut.rawValue, disabled: !viewer.hasImage),
+                .separator,
+                .item("Focus &Mode\tF11", Command.focusMode.rawValue, checked: focus),
             ]),
         ]
     }
@@ -313,6 +344,7 @@ final class App {
     private func updateMenu() {
         let signature = [
             model.selectedItem != nil, model.hasClipboard, model.canUndo, model.canRedo, model.canExport, model.showOriginal, viewer.hasImage,
+            focus,
         ].map { $0 ? "1" : "0" }.joined() + "\(model.selection.count)" + model.presets.map(\.name).joined(separator: "\u{1}")
         guard signature != menuSignature else { return }
         menuSignature = signature
@@ -363,6 +395,7 @@ final class App {
         case .zoomActual: viewer.zoomToActualSize()
         case .zoomIn: viewer.zoom(by: 1.25)
         case .zoomOut: viewer.zoom(by: 0.8)
+        case .focusMode: setFocus(!focus)
         case .showLUTFolder: Window.reveal(model.library.lutFolder)
         }
     }
@@ -409,13 +442,38 @@ final class App {
         guard !isDrawing else { return }
         isDrawing = true
         defer { isDrawing = false }
+        // A second pass is drawn as if nothing had been let go, but the event still ends
+        // as one in which it was: the control that was held is let go of.
+        let wasReleased = ui.released
+        defer { ui.released = wasReleased }
         let size = window.size
         guard size.width > 1, size.height > 1 else { return }
         let scale = size.scale
         let inspector = Box(x: size.width - App.inspectorWidth, y: 0, w: App.inspectorWidth, h: size.height)
+        if focus {
+            // A panel comes in when the pointer reaches its edge, and stays for as long
+            // as the pointer is on it or holds one of its controls.
+            let held = ui.active != nil
+            if !held, ui.px >= size.width - 3 {
+                inspectorRevealed = true
+            } else if !held, !inspector.contains(ui.px, ui.py) {
+                inspectorRevealed = false
+            }
+            let width = inspectorRevealed ? inspector.x : size.width
+            let area = Box(x: 0, y: size.height - App.stripHeight, w: width, h: App.stripHeight)
+            if !held, ui.py >= size.height - 3, ui.px < width {
+                stripRevealed = true
+            } else if !held, !area.contains(ui.px, ui.py) {
+                stripRevealed = false
+            }
+        }
+        let inspectorShown = !focus || inspectorRevealed, stripShown = !focus || stripRevealed
         let bar = Box(x: 0, y: 0, w: inspector.x, h: Theme.bar)
-        let strip = Box(x: 0, y: size.height - App.stripHeight, w: inspector.x, h: App.stripHeight)
-        let view = Box(x: 0, y: bar.maxY, w: inspector.x, h: max(strip.y - bar.maxY, 1))
+        let strip = Box(x: 0, y: size.height - App.stripHeight, w: inspectorShown ? inspector.x : size.width, h: App.stripHeight)
+        let view = focus ? Box(x: 0, y: 0, w: size.width, h: size.height)
+            : Box(x: 0, y: bar.maxY, w: inspector.x, h: max(strip.y - bar.maxY, 1))
+        // In focus mode the panels lie over the picture, and what is under them is theirs.
+        let covered = focus && ((inspectorShown && inspector.contains(ui.px, ui.py)) || (stripShown && strip.contains(ui.px, ui.py)))
 
         // A frame that changes the picture is drawn a second time with the new picture
         // and only then shown, so that the picture never lags behind the controls.
@@ -423,10 +481,12 @@ final class App {
             ui.beginFrame()
             ui.isBlocked = panel != nil
             let toast = toastBox(in: view)
-            if !(toast?.contains(ui.px, ui.py) ?? false) {
-                handleInput(view, scale: scale)
+            if !covered {
+                if !(toast?.contains(ui.px, ui.py) ?? false) {
+                    handleInput(view, scale: scale)
+                }
+                viewerInput(view, scale: scale, avoiding: toast)
             }
-            viewerInput(view, scale: scale, avoiding: toast)
             // The picture first: Direct3D draws it before Direct2D begins.
             let texture = viewer.texture(pixelWidth: Int((view.w * scale).rounded()), pixelHeight: Int((view.h * scale).rounded()),
                                          overlayMask: overlayMask)
@@ -436,9 +496,15 @@ final class App {
             if texture != nil {
                 drawHandles(view, scale: scale)
             }
-            drawBar(bar)
-            drawStrip(strip)
-            drawInspector(inspector)
+            if !focus {
+                drawBar(bar)
+            }
+            if stripShown {
+                drawStrip(strip)
+            }
+            if inspectorShown {
+                drawInspector(inspector)
+            }
             drawToast(toast)
             ui.isBlocked = false
             drawPanel(size: size)
@@ -780,6 +846,7 @@ final class App {
             "@selected \(model.selectedItem?.name ?? "")",
             "@files \(model.items.count)",
             "@zoom \(viewer.hasImage ? viewer.zoomPercent : 0)",
+            "@focus \(focus ? 1 : 0)",
             "@panel \(panel == nil ? "" : panel == .export ? "export" : "preset")",
             "@toast \(model.toast?.text ?? "")",
             "@render \(String(format: "%.3f", viewer.lastRenderTime))",

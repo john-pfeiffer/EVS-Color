@@ -22,7 +22,10 @@ final class Viewer {
     private(set) var lastRenderTime = 0.0
 
     /// Pixels around a fitted picture.
-    private static let padding = 16.0
+    /// Room around a picture that is shown whole.
+    private var padding: Double { fillsView ? 0 : 16 }
+    /// The picture reaches the edges of the view: nothing else is on screen.
+    var fillsView = false
     private static let surround = Float(11.0 / 255.0)
 
     init(model: Model) {
@@ -83,7 +86,7 @@ final class Viewer {
     func zoom(to wanted: Double, aroundX x: Double, y: Double) {
         guard let photo = model.photo, let target else { return }
         let fitted = ViewTransform.fit(imageWidth: photo.width, imageHeight: photo.height, targetWidth: Double(target.width),
-                                       targetHeight: Double(target.height), padding: Viewer.padding).scale
+                                       targetHeight: Double(target.height), padding: padding).scale
         let scale = min(max(wanted, min(fitted, 0.05)), 16)
         let ratio = scale / transform.scale
         transform = ViewTransform(scale: scale, originX: x - (x - transform.originX) * ratio, originY: y - (y - transform.originY) * ratio)
@@ -123,7 +126,7 @@ final class Viewer {
         }
         if fits {
             transform = ViewTransform.fit(imageWidth: photo.width, imageHeight: photo.height, targetWidth: Double(pixelWidth),
-                                          targetHeight: Double(pixelHeight), padding: Viewer.padding)
+                                          targetHeight: Double(pixelHeight), padding: padding)
         } else if resized {
             keepInView()
         }

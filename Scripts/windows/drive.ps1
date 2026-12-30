@@ -149,7 +149,7 @@ function Key([byte]$key, [byte[]]$with = @()) {
     Start-Sleep -Milliseconds 200
 }
 
-$VK = @{ Enter = 0x0D; Escape = 0x1B; Down = 0x28; Control = 0x11; Shift = 0x10; Alt = 0x12; Z = 0x5A; F4 = 0x73; Backslash = 0xDC }
+$VK = @{ Enter = 0x0D; Escape = 0x1B; Down = 0x28; Control = 0x11; Shift = 0x10; Alt = 0x12; Z = 0x5A; F4 = 0x73; F11 = 0x7A; Backslash = 0xDC }
 
 $shots = 0
 function Shot([string]$name) {
@@ -292,6 +292,26 @@ try {
     Note 'Windows app: masks' "a radial mask with exposure $($mask.exposure), dragged on the picture to $([math]::Round($mask.centerX, 2)), $([math]::Round($mask.centerY, 2))"
     Click 'tab.Grade'
     Settle
+
+    # --- Focus mode ------------------------------------------------------------------
+    Key $VK.F11
+    Settle
+    Expect ((Read-Map).State['focus'] -eq '1') 'F11 gives the picture the whole screen'
+    $whole = Box 'viewer'
+    Move-To ($whole[0] + [int]($whole[2] / 2)) ($whole[1] + [int]($whole[3] / 2))
+    Settle
+    Shot 'focus'
+    Move-To ($whole[0] + $whole[2] - 1) ($whole[1] + [int]($whole[3] / 2))
+    Settle
+    Expect ((Read-Map).Boxes['tab.Grade'] -ne $null) 'in focus mode the controls come in at the right edge'
+    Shot 'focus-controls'
+    Move-To ($whole[0] + [int]($whole[2] / 2)) ($whole[1] + [int]($whole[3] / 2))
+    Settle
+    Expect ((Read-Map).Boxes['tab.Grade'] -eq $null) 'and go again when the pointer is back on the picture'
+    Key $VK.Escape
+    Settle
+    Expect ((Read-Map).State['focus'] -eq '0') 'Esc leaves focus mode'
+    Note 'Windows app: focus mode' "the picture fills a screen of $($whole[2]) x $($whole[3]); the controls come in at the edge"
 
     # --- Export ----------------------------------------------------------------------
     Click 'export'

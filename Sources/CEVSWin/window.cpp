@@ -75,6 +75,11 @@ struct EVSWindow {
     // The menu bar's own font, made for the screen the window is on.
     HFONT menuFont = nullptr;
     float menuFontScale = 0;
+    // What the window was before it took the whole screen.
+    bool fullScreen = false;
+    LONG_PTR savedStyle = 0;
+    WINDOWPLACEMENT savedPlacement = {};
+    HMENU savedMenu = nullptr;
 };
 
 static void say(char *message, int size, const char *what, HRESULT result) {
@@ -651,6 +656,9 @@ void evs_window_destroy(EVSWindow *window) {
     if (window->menuFont) {
         DeleteObject(window->menuFont);
     }
+    if (window->savedMenu) {
+        DestroyMenu(window->savedMenu);
+    }
     if (window->hwnd) {
         SetWindowLongPtrW(window->hwnd, GWLP_USERDATA, 0);
         DestroyWindow(window->hwnd);
@@ -711,6 +719,36 @@ void evs_window_set_busy(EVSWindow *window, int busy) {
     if (window) {
         window->busy = busy != 0;
         SetCursor(LoadCursorW(nullptr, (LPCWSTR)(busy ? IDC_WAIT : IDC_ARROW)));
+    }
+}
+
+void evs_window_set_fullscreen(EVSWindow *window, int fullScreen) {
+    if (!window || (fullScreen != 0) == window->fullScreen) {
+        return;
+    }
+    HWND hwnd = window->hwnd;
+    if (fullScreen) {
+        MONITORINFO monitor = {};
+        monitor.cbSize = sizeof(monitor);
+        if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            return;
+        }
+        window->savedStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        window->savedPlacement.length = sizeof(WINDOWPLACEMENT);
+        GetWindowPlacement(hwnd, &window->savedPlacement);
+        window->savedMenu = GetMenu(hwnd);
+        window->fullScreen = true;
+        SetMenu(hwnd, nullptr);
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (window->savedStyle & ~(LONG_PTR)WS_OVERLAPPEDWINDOW) | WS_POPUP);
+        SetWindowPos(hwnd, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top, monitor.rcMonitor.right - monitor.rcMonitor.left,
+                     monitor.rcMonitor.bottom - monitor.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    } else {
+        window->fullScreen = false;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, window->savedStyle);
+        SetMenu(hwnd, window->savedMenu);
+        window->savedMenu = nullptr;
+        SetWindowPlacement(hwnd, &window->savedPlacement);
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
     }
 }
 
@@ -1061,6 +1099,16 @@ void evs_window_set_menu(EVSWindow *window, EVSMenu *menu) {
     if (!window || !menu) {
         return;
     }
+    if (window->fullScreen) {
+        // Kept for when the window has its bar again.
+        if (window->savedMenu) {
+            DestroyMenu(window->savedMenu);
+        }
+        window->savedMenu = menu->handle;
+        menu->handle = nullptr;
+        delete menu;
+        return;
+    }
     HMENU old = GetMenu(window->hwnd);
     SetMenu(window->hwnd, menu->handle);
     if (old) {
@@ -1337,6 +1385,7 @@ void evs_window_origin(EVSWindow *, int *x, int *y) {
     if (y) *y = 0;
 }
 void evs_window_set_busy(EVSWindow *, int) {}
+void evs_window_set_fullscreen(EVSWindow *, int) {}
 int evs_window_next_event(EVSWindow *, EVSEvent *event, int) {
     if (event) {
         memset(event, 0, sizeof(*event));
