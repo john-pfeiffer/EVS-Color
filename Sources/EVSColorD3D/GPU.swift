@@ -51,7 +51,8 @@ func text(_ characters: [CChar]) -> String {
 /// renderer where there is none (and in tests, which have to give the same result on
 /// every machine).
 public final class GPUDevice {
-    let pointer: OpaquePointer
+    /// The device as the part that talks to Windows knows it.
+    public let pointer: OpaquePointer
     public let name: String
     public let isSoftware: Bool
     /// The pixel shaders compiled so far, by the name of their pass.
@@ -105,7 +106,8 @@ public final class GPUDevice {
 /// A texture on the graphics card, let go of with its last reference.
 public final class GPUTexture {
     public let device: GPUDevice
-    let pointer: OpaquePointer
+    /// The texture as the part that talks to Windows knows it.
+    public let pointer: OpaquePointer
     public let format: GPUFormat
     public let width: Int
     public let height: Int

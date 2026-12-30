@@ -38,6 +38,7 @@ targets += [
 // and to run those of its tests that need no graphics.
 products += [
     .library(name: "EVSColorD3D", targets: ["EVSColorD3D"]),
+    .executable(name: "EVSColorWin", targets: ["EVSColorWin"]),
 ]
 targets += [
     .target(name: "CEVSWin", linkerSettings: [
@@ -56,6 +57,13 @@ targets += [
     ]),
     .target(name: "EVSColorD3D", dependencies: ["EVSColorCore", "CEVSWin"]),
     .testTarget(name: "EVSColorD3DTests", dependencies: ["EVSColorCore", "EVSColorD3D"]),
+    // The Windows app. It is a program with a window and no console.
+    .executableTarget(
+        name: "EVSColorWin",
+        dependencies: ["EVSColorCore", "EVSColorD3D", "CEVSWin"],
+        linkerSettings: [
+            .unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"], .when(platforms: [.windows])),
+        ]),
 ]
 #endif
 

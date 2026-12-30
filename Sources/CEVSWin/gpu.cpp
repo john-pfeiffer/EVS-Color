@@ -408,7 +408,14 @@ int evs_gpu_draw(EVSGpu *gpu, const EVSPass *pass) {
 
     ID3D11Buffer *uniforms = gpu->uniforms.get();
     ID3D11SamplerState *sampler = gpu->sampler.get();
+    // Everything a draw depends on is set here: Direct2D, which draws the window with
+    // the same device, leaves its own settings behind.
     context->OMSetRenderTargets(1, &target, nullptr);
+    context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    context->OMSetDepthStencilState(nullptr, 0);
+    context->GSSetShader(nullptr, nullptr, 0);
+    context->HSSetShader(nullptr, nullptr, 0);
+    context->DSSetShader(nullptr, nullptr, 0);
     context->RSSetViewports(1, &viewport);
     context->RSSetState(gpu->raster.get());
     context->IASetInputLayout(nullptr);

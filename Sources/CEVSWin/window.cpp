@@ -56,6 +56,8 @@ struct EVSWindow {
     bool drawing = false;
     bool tracking = false;
     bool timerQueued = false;
+    bool wakeQueued = false;
+    bool busy = false;
     int layers = 0;
 
     float scale = 1;
@@ -283,6 +285,7 @@ static LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, 
         EVSEvent event = {};
         event.kind = EVSEventKeyDown;
         event.code = (int)wParam;
+        event.clicks = (lParam & 0x40000000) ? 1 : 0;
         event.modifiers = modifiers();
         push(window, event);
         if (message == WM_SYSKEYDOWN) {
@@ -290,6 +293,28 @@ static LRESULT CALLBACK windowProcedure(HWND hwnd, UINT message, WPARAM wParam, 
         }
         return 0;
     }
+    case WM_KEYUP: {
+        EVSEvent event = {};
+        event.kind = EVSEventKeyUp;
+        event.code = (int)wParam;
+        event.modifiers = modifiers();
+        push(window, event);
+        return 0;
+    }
+    case WM_APP + 1:
+        if (!window->wakeQueued) {
+            window->wakeQueued = true;
+            EVSEvent event = {};
+            event.kind = EVSEventWake;
+            push(window, event);
+        }
+        return 0;
+    case WM_SETCURSOR:
+        if (window->busy && LOWORD(lParam) == HTCLIENT) {
+            SetCursor(LoadCursorW(nullptr, (LPCWSTR)IDC_WAIT));
+            return TRUE;
+        }
+        break;
     case WM_CHAR:
         if (wParam >= 32 && wParam != 127) {
             EVSEvent event = {};
@@ -502,6 +527,28 @@ void evs_window_invalidate(EVSWindow *window) {
     }
 }
 
+void evs_window_wake(EVSWindow *window) {
+    if (window && window->hwnd) {
+        PostMessageW(window->hwnd, WM_APP + 1, 0, 0);
+    }
+}
+
+void evs_window_origin(EVSWindow *window, int *x, int *y) {
+    POINT at = { 0, 0 };
+    if (window) {
+        ClientToScreen(window->hwnd, &at);
+    }
+    if (x) *x = at.x;
+    if (y) *y = at.y;
+}
+
+void evs_window_set_busy(EVSWindow *window, int busy) {
+    if (window) {
+        window->busy = busy != 0;
+        SetCursor(LoadCursorW(nullptr, (LPCWSTR)(busy ? IDC_WAIT : IDC_ARROW)));
+    }
+}
+
 int evs_window_next_event(EVSWindow *window, EVSEvent *event, int wait) {
     if (!window || !event) {
         return 0;
@@ -513,6 +560,9 @@ int evs_window_next_event(EVSWindow *window, EVSEvent *event, int wait) {
             window->count--;
             if (event->kind == EVSEventTimer) {
                 window->timerQueued = false;
+            }
+            if (event->kind == EVSEventWake) {
+                window->wakeQueued = false;
             }
             return 1;
         }
@@ -591,7 +641,7 @@ int evs_draw_begin(EVSWindow *window, uint32_t background) {
     return 1;
 }
 
-int evs_draw_end(EVSWindow *window) {
+int evs_draw_end(EVSWindow *window, int present) {
     if (!window || !window->drawing) {
         return 0;
     }
@@ -601,7 +651,7 @@ int evs_draw_end(EVSWindow *window) {
     }
     window->heldCount = 0;
     window->drawing = false;
-    if (SUCCEEDED(result)) {
+    if (SUCCEEDED(result) && present) {
         result = window->swapChain->Present(1, 0);
     }
     return SUCCEEDED(result) ? 1 : 0;
@@ -862,6 +912,8 @@ int evs_menu_popup(EVSWindow *window, EVSMenu *menu, float x, float y) {
     }
     POINT at = { (LONG)(x * window->scale), (LONG)(y * window->scale) };
     ClientToScreen(window->hwnd, &at);
+    // Without this a click outside the menu would not close it.
+    SetForegroundWindow(window->hwnd);
     int chosen = (int)TrackPopupMenuEx(menu->handle, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
                                        at.x, at.y, window->hwnd, nullptr);
     evs_menu_destroy(menu);
@@ -1114,6 +1166,12 @@ void evs_window_size(EVSWindow *, float *width, float *height, float *scale) {
 }
 void evs_window_on_paint(EVSWindow *, EVSPaint, void *) {}
 void evs_window_invalidate(EVSWindow *) {}
+void evs_window_wake(EVSWindow *) {}
+void evs_window_origin(EVSWindow *, int *x, int *y) {
+    if (x) *x = 0;
+    if (y) *y = 0;
+}
+void evs_window_set_busy(EVSWindow *, int) {}
 int evs_window_next_event(EVSWindow *, EVSEvent *event, int) {
     if (event) {
         memset(event, 0, sizeof(*event));
@@ -1125,7 +1183,7 @@ void evs_window_quit(EVSWindow *) {}
 int evs_window_dropped_count(EVSWindow *) { return 0; }
 int evs_window_dropped_file(EVSWindow *, int, uint16_t *, int) { return 0; }
 int evs_draw_begin(EVSWindow *, uint32_t) { return 0; }
-int evs_draw_end(EVSWindow *) { return 0; }
+int evs_draw_end(EVSWindow *, int) { return 0; }
 void evs_draw_rect(EVSWindow *, float, float, float, float, float, uint32_t) {}
 void evs_draw_frame(EVSWindow *, float, float, float, float, float, float, uint32_t) {}
 void evs_draw_line(EVSWindow *, float, float, float, float, float, uint32_t) {}

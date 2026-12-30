@@ -73,7 +73,7 @@ static int readOrientation(IWICMetadataQueryReader *reader) {
     return 1;
 }
 
-int evs_image_load(const uint16_t *path, EVSImage *image, char *message, int messageSize) {
+static int loadImage(const uint16_t *path, int maxSide, EVSImage *image, char *message, int messageSize) {
     if (message && messageSize > 0) {
         message[0] = 0;
     }
@@ -124,10 +124,27 @@ int evs_image_load(const uint16_t *path, EVSImage *image, char *message, int mes
             deep = bits / channels > 8;
         }
     }
+    // Made smaller first where a small picture is all that is wanted: for a JPEG that is
+    // a fraction of the work of reading it whole.
+    IWICBitmapSource *first = frame.get();
+    Com<IWICBitmapScaler> scaler;
+    UINT fullWidth = 0, fullHeight = 0;
+    if (maxSide > 0 && SUCCEEDED(frame->GetSize(&fullWidth, &fullHeight))
+        && (fullWidth > (UINT)maxSide || fullHeight > (UINT)maxSide)) {
+        UINT longest = fullWidth > fullHeight ? fullWidth : fullHeight;
+        UINT smallWidth = (UINT)((unsigned long long)fullWidth * (UINT)maxSide / longest);
+        UINT smallHeight = (UINT)((unsigned long long)fullHeight * (UINT)maxSide / longest);
+        if (smallWidth < 1) smallWidth = 1;
+        if (smallHeight < 1) smallHeight = 1;
+        if (SUCCEEDED(factory->CreateBitmapScaler(scaler.put()))
+            && SUCCEEDED(scaler->Initialize(frame.get(), smallWidth, smallHeight, WICBitmapInterpolationModeFant))) {
+            first = scaler.get();
+        }
+    }
     Com<IWICFormatConverter> converter;
     result = factory->CreateFormatConverter(converter.put());
     if (SUCCEEDED(result)) {
-        result = converter->Initialize(frame.get(), deep ? GUID_WICPixelFormat64bppRGBA : GUID_WICPixelFormat32bppRGBA,
+        result = converter->Initialize(first, deep ? GUID_WICPixelFormat64bppRGBA : GUID_WICPixelFormat32bppRGBA,
                                        WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom);
     }
     if (FAILED(result)) {
@@ -196,6 +213,14 @@ int evs_image_load(const uint16_t *path, EVSImage *image, char *message, int mes
     image->bits = deep ? 16 : 8;
     image->pixels = pixels;
     return 1;
+}
+
+int evs_image_load(const uint16_t *path, EVSImage *image, char *message, int messageSize) {
+    return loadImage(path, 0, image, message, messageSize);
+}
+
+int evs_image_load_small(const uint16_t *path, int maxSide, EVSImage *image, char *message, int messageSize) {
+    return loadImage(path, maxSide, image, message, messageSize);
 }
 
 int evs_image_save(const uint16_t *path, EVSFileType type, int width, int height, const uint16_t *pixels, float quality,
@@ -311,6 +336,10 @@ int evs_image_load(const uint16_t *, EVSImage *image, char *message, int message
         message[0] = 0;
     }
     return 0;
+}
+
+int evs_image_load_small(const uint16_t *path, int, EVSImage *image, char *message, int messageSize) {
+    return evs_image_load(path, image, message, messageSize);
 }
 
 int evs_image_save(const uint16_t *, EVSFileType, int, int, const uint16_t *, float, char *message, int messageSize) {

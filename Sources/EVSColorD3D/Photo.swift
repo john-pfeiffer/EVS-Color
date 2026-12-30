@@ -63,15 +63,63 @@ public final class PhotoLoader {
 
     /// A raw file developed by the app: linear light, upright, as half floats.
     public func developed(_ file: NikonFile) -> LoadedPhoto? {
-        guard let picture = try? file.develop(),
-              picture.width <= PhotoLoader.longestSide, picture.height <= PhotoLoader.longestSide,
+        guard let picture = try? file.develop() else { return nil }
+        return photo(from: picture, model: file.model)
+    }
+
+    /// A developed raw file as a texture. Developing takes a while and needs no graphics
+    /// card, so an app does that on another thread and comes here with the result.
+    public func photo(from picture: DevelopedPicture, model: String) -> LoadedPhoto? {
+        guard picture.width <= PhotoLoader.longestSide, picture.height <= PhotoLoader.longestSide,
               let texture = device.makeTexture(width: picture.width, height: picture.height, format: .rgba16Float, levels: 0) else {
             return nil
         }
         picture.pixels.withUnsafeBytes { texture.write($0, rowBytes: picture.width * 8) }
         texture.makeLevels()
         return LoadedPhoto(texture: texture, width: picture.width, height: picture.height, isRAW: true, isDeveloped: true,
-                           make: "NIKON CORPORATION", model: file.model)
+                           make: "NIKON CORPORATION", model: model)
+    }
+
+    /// A small copy of a picture for a list of files, as BGRA bytes a window can draw,
+    /// and the camera the file names. Nil for a file Windows cannot read.
+    public func small(url: URL, maxSide: Int) -> (texture: GPUTexture, make: String, model: String)? {
+        var image = EVSImage()
+        var message = [CChar](repeating: 0, count: 512)
+        guard evs_image_load_small(widePath(url), Int32(maxSide), &image, &message, Int32(message.count)) != 0,
+              let pixels = image.pixels else { return nil }
+        defer { evs_image_free(&image) }
+        let w = Int(image.width), h = Int(image.height)
+        // Sixteen bits or eight, red first: to eight bits, blue first.
+        let deep = image.bits > 8
+        var bgra = [UInt8](repeating: 255, count: w * h * 4)
+        let bytes = UnsafeRawBufferPointer(start: pixels, count: w * h * (deep ? 8 : 4))
+        for i in 0..<(w * h) {
+            if deep {
+                bgra[i * 4] = bytes[i * 8 + 5]
+                bgra[i * 4 + 1] = bytes[i * 8 + 3]
+                bgra[i * 4 + 2] = bytes[i * 8 + 1]
+            } else {
+                bgra[i * 4] = bytes[i * 4 + 2]
+                bgra[i * 4 + 1] = bytes[i * 4 + 1]
+                bgra[i * 4 + 2] = bytes[i * 4]
+            }
+        }
+        guard let texture = device.makeTexture(width: w, height: h, format: .bgra8) else { return nil }
+        bgra.withUnsafeBytes { texture.write($0, rowBytes: w * 4) }
+        let make = withUnsafeBytes(of: image.make) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let model = withUnsafeBytes(of: image.model) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return (texture, make, model)
+    }
+
+    /// A raw file's own small picture as a texture a window can draw.
+    public func small(_ thumbnail: RawThumbnail) -> GPUTexture? {
+        var bgra = thumbnail.pixels
+        for i in 0..<(thumbnail.width * thumbnail.height) {
+            bgra.swapAt(i * 4, i * 4 + 2)
+        }
+        guard let texture = device.makeTexture(width: thumbnail.width, height: thumbnail.height, format: .bgra8) else { return nil }
+        bgra.withUnsafeBytes { texture.write($0, rowBytes: thumbnail.width * 4) }
+        return texture
     }
 
     /// Loads the image upright (orientation applied) with sRGB-encoded values.

@@ -86,3 +86,20 @@ jobs:
           SKIPPED="$(grep -cE "^Test Case .* skipped" "$RUNNER_TEMP/ci-run.log" || true)"
           echo "::notice title=Direct3D windows::${NOTE:-no shaders were compiled}; $SKIPPED tests skipped"
           exit $STATUS
+
+      # The app itself, started and worked with the pointer and the keyboard as a
+      # person would, with pictures of the screen taken on the way.
+      - name: Work the app
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch { Write-Host "the screen stays as it is: $_" }
+          $bin = (swift build --show-bin-path)
+          pwsh -NoProfile -File Scripts/windows/drive.ps1 -App (Join-Path $bin 'EVSColorWin.exe') -Out (Join-Path $env:RUNNER_TEMP 'shots')
+          exit $LASTEXITCODE
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: windows-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore

@@ -96,6 +96,8 @@ typedef struct {
 // Decodes a picture file, upright. `path` is UTF-16. 1 on success; on failure the
 // reason is in `message`. Free the pixels with evs_image_free.
 int evs_image_load(const uint16_t *path, EVSImage *image, char *message, int messageSize);
+// The same picture no larger than `maxSide` on its longer side, for a list of files.
+int evs_image_load_small(const uint16_t *path, int maxSide, EVSImage *image, char *message, int messageSize);
 void evs_image_free(EVSImage *image);
 
 typedef enum {
@@ -132,7 +134,10 @@ typedef enum {
     EVSEventCommand = 10,
     // Files were dropped on the window: see evs_window_dropped_file.
     EVSEventDropFiles = 11,
-    EVSEventTimer = 12
+    EVSEventTimer = 12,
+    EVSEventKeyUp = 13,
+    // evs_window_wake was called, from any thread.
+    EVSEventWake = 14
 } EVSEventKind;
 
 #define EVS_MODIFIER_SHIFT 1
@@ -147,7 +152,7 @@ typedef struct {
     float delta;
     // 0 the left button, 1 the right, 2 the middle one.
     int button;
-    // 2 for the second press of a double click.
+    // 2 for the second press of a double click. For a key, 1 while it repeats.
     int clicks;
     // The key (a Windows virtual-key code), the character typed (UTF-16) or the command.
     int code;
@@ -167,6 +172,12 @@ void evs_window_size(EVSWindow *window, float *width, float *height, float *scal
 void evs_window_on_paint(EVSWindow *window, EVSPaint paint, void *context);
 // Asks for the window to be drawn anew soon.
 void evs_window_invalidate(EVSWindow *window);
+// Puts an EVSEventWake in the window's events. The one call here for any thread.
+void evs_window_wake(EVSWindow *window);
+// Where on the screen the top left corner of what the app draws in is, in pixels.
+void evs_window_origin(EVSWindow *window, int *x, int *y);
+// Shows the pointer that says "wait" over the window, or the usual one again.
+void evs_window_set_busy(EVSWindow *window, int busy);
 // The next thing that happened. With `wait` it waits for one; without, `kind` is
 // EVSEventNone when there is none. 0 once the app is to end.
 int evs_window_next_event(EVSWindow *window, EVSEvent *event, int wait);
@@ -180,8 +191,8 @@ int evs_window_dropped_file(EVSWindow *window, int index, uint16_t *path, int ca
 
 // Drawing, between begin and end. Colours are 0xRRGGBBAA.
 int evs_draw_begin(EVSWindow *window, uint32_t background);
-// Shows what was drawn. 1 on success.
-int evs_draw_end(EVSWindow *window);
+// Ends the drawing and, with `present`, shows it. 1 on success.
+int evs_draw_end(EVSWindow *window, int present);
 void evs_draw_rect(EVSWindow *window, float x, float y, float width, float height, float radius, uint32_t color);
 void evs_draw_frame(EVSWindow *window, float x, float y, float width, float height, float radius, float line, uint32_t color);
 void evs_draw_line(EVSWindow *window, float x0, float y0, float x1, float y1, float line, uint32_t color);
