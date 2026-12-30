@@ -168,6 +168,8 @@ public struct ReferencePipeline {
             c = ReferencePipeline.filmic(lin, u[.toneA])
         } else if mode == ShaderMode.logLUT.rawValue {
             c = LogCurves.encode(lin, profile)
+        } else if mode == ShaderMode.sceneLUT.rawValue {
+            c = LogCurves.shaper(lin)
         } else {
             let t = inputA.z
             let rolled = Vec3(ReferencePipeline.rolloff(lin.x, t), ReferencePipeline.rolloff(lin.y, t), ReferencePipeline.rolloff(lin.z, t))

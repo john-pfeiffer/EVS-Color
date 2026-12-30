@@ -61,6 +61,9 @@ enum Shaders {
         if (profile == 4) {
             return (exp(v * 4.727387818712341) - 1.0) / 112.0;
         }
+        if (profile == 5) {
+            return v;
+        }
         return sign(v) * pow(abs(v), float3(2.2));
     }
 
@@ -76,6 +79,9 @@ enum Shaders {
         }
         if (profile == 4) {
             return log(max(x, 0.0) * 112.0 + 1.0) / 4.727387818712341;
+        }
+        if (profile == 5) {
+            return x;
         }
         return sign(x) * pow(abs(x), float3(1.0 / 2.2));
     }
@@ -314,6 +320,8 @@ enum Shaders {
             c = evs_filmic(lin, u.toneA);
         } else if (mode == 2) {
             c = evs_encode(lin, profile);
+        } else if (mode == 3) {
+            c = log2(max(lin, 0.0) * \#(LogCurves.shaperGain) + 1.0) / 16.0;
         } else {
             c = evs_encode(evs_rolloff(lin, u.inputA.z), 0);
         }
