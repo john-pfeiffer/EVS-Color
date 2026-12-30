@@ -1,0 +1,4 @@
+# The same line endings wherever the repository is checked out: the build scripts are
+# run by bash on Windows too.
+* text=auto eol=lf
+*.png binary

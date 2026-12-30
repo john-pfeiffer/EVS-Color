@@ -74,7 +74,7 @@ public final class Library {
         let missing = names.filter { !added.contains($0) }
         guard !missing.isEmpty else { return }
         for name in missing {
-            if !FileManager.default.fileExists(atPath: lutURL(name).path), let lut = cube(name) {
+            if (try? lutURL(name).checkResourceIsReachable()) != true, let lut = cube(name) {
                 try? Data(lut.cubeFileText().utf8).write(to: lutURL(name), options: .atomic)
             }
             added.insert(name)

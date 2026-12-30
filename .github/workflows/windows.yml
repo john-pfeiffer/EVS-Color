@@ -1,0 +1,78 @@
+name: Windows and Linux
+
+# The shared core, and the Windows app built on it. Apart from the Mac build, so a
+# change to the Windows app does not rebuild the Mac app, and the other way round a
+# running Mac build is not stopped by it.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Test
+        run: |
+          echo "::notice title=Toolchain linux::$(swift --version 2>&1 | head -n 1)"
+          Scripts/ci-run.sh swift test
+          SUMMARY="$(grep -E "Executed [0-9]+ tests" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^[[:space:]]*//')"
+          echo "::notice title=Tests linux::${SUMMARY:-no summary found}"
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      SWIFT_RELEASE: 6.2.3
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      # Swift's own installer, from swift.org. It sets Path and SDKROOT for programs
+      # started afterwards; the steps below are given them here.
+      - name: Install Swift
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:SWIFT_RELEASE
+          $url = "https://download.swift.org/swift-${v}-release/windows10/swift-${v}-RELEASE/swift-${v}-RELEASE-windows10.exe"
+          $installer = Join-Path $env:RUNNER_TEMP 'swift-installer.exe'
+          curl.exe --fail --location --retry 3 --silent --show-error --output $installer $url
+          if ($LASTEXITCODE -ne 0) { throw "could not download $url" }
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid') { throw "the installer's signature is $($signature.Status)" }
+          $process = Start-Process -FilePath $installer -ArgumentList '-q' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "the Swift installer ended with $($process.ExitCode)" }
+          $added = @()
+          foreach ($level in 'Machine', 'User') {
+            $path = [Environment]::GetEnvironmentVariable('Path', $level)
+            if ($path) { $added += $path -split ';' | Where-Object { $_ -match 'Swift' } }
+            $sdk = [Environment]::GetEnvironmentVariable('SDKROOT', $level)
+            if ($sdk) { "SDKROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append }
+          }
+          if ($added.Count -eq 0) { throw 'the installer added nothing to Path' }
+          $added | Select-Object -Unique | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Toolchain
+        run: echo "::notice title=Toolchain windows::$(swift --version 2>&1 | head -n 1)"
+
+      - name: Build
+        run: Scripts/ci-run.sh swift build
+
+      - name: Test
+        run: |
+          Scripts/ci-run.sh swift test
+          SUMMARY="$(grep -E "Executed [0-9]+ tests" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^[[:space:]]*//')"
+          echo "::notice title=Tests windows::${SUMMARY:-no summary found}"

@@ -2,6 +2,14 @@ name: Build
 
 on:
   push:
+    # What only the Windows app is made of leaves the Mac app as it was.
+    paths-ignore:
+      - 'Sources/CEVSWin/**'
+      - 'Sources/EVSColorD3D/**'
+      - 'Sources/EVSColorWin/**'
+      - 'Tests/EVSColorD3DTests/**'
+      - 'Scripts/windows/**'
+      - '.github/workflows/windows.yml'
   workflow_dispatch:
 
 permissions:
@@ -74,3 +82,6 @@ jobs:
           name: EVS-Color
           path: build/EVS-Color.zip
           if-no-files-found: error
+
+  # The colour core (the grade, the raw decoder, the CPU reference of the pipeline) is
+  # plain Swift. It is built and tested where the Windows app runs, and on Linux.
