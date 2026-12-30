@@ -48,26 +48,39 @@ The window has the picture on the left and the controls on the right, in three t
    values before the conversion, which is why they behave like the camera's own
    controls. The rest (contrast, highlights, shadows, whites, blacks, saturation,
    vibrance, colour wheels) shape the converted picture.
-5. **Look.** Add a creative `.cube` LUT and set how strongly it applies.
-6. **Effects.** On the Effects tab, each with its own switch: blur (zoom, spin or
-   directional), echo, camera shake, glow, haze, light leaks, colour split, glitch, old
-   film, blur vignette, vignette, noise and grain.
+5. **Colour mixer.** Changes one colour and leaves the others: pick red, orange,
+   yellow, green, aqua, blue, purple or magenta, then move its *Hue* towards the
+   colour next to it, or change its *Saturation* or *Brightness*. An orange that is
+   a little too red is two clicks: Orange, then Hue to the right. A dot under a
+   colour shows that it has been changed.
+6. **Look.** Add a creative `.cube` LUT and set how strongly it applies.
+7. **Effects.** On the Effects tab, each with its own switch: blur (zoom, spin or
+   directional), echo, camera shake, speed ramp, glow, haze, light leaks, colour split,
+   glitch, old film, blur vignette, vignette, noise and grain.
    Switching one off keeps its settings, so you can compare. More on them
    [below](#the-effects).
-7. **Masks.** On the Masks tab, add a radial, linear-gradient or brightness-range
+8. **Masks.** On the Masks tab, add a radial, linear-gradient or brightness-range
    mask, drag its handles in the viewer, and give it its own exposure, contrast,
    saturation, temperature and tint. Up to eight per file. The mask's outline shows
    only while this tab is open.
 
    ![A radial mask with its handles](Docs/screenshot-masks.png)
 
-8. **Presets.** The Presets menu in the top bar saves the current look and applies a
+9. **Presets.** The Presets menu in the top bar saves the current look and applies a
    saved one to another file. Input and lens settings are not part of a preset.
-9. **Export** with ⌘E. Video is written as HEVC 10-bit, H.264 or ProRes 422 HQ with
-   the original audio; photos as JPEG, HEIC, 16-bit TIFF or PNG. A `.mov` keeps the
-   camera's audio untouched. An `.mp4` cannot hold the X-T4's uncompressed audio, so
-   there it is converted to AAC. When the export finishes, a notice over the picture
-   offers **Show in Finder**.
+10. **Copy to other files.** **Grade › Copy Grade** (⇧⌘C) takes everything from the
+    file on show. Select the files it should go to in the strip (⌘-click adds or removes
+    one, ⇧-click takes all up to it, ⇧⌘A takes all) and paste: **Paste All** (⇧⌘V), or
+    only the grade, only the effects or only the masks. A right-click on a thumbnail
+    offers the same. The file on show takes it as a change that ⌘Z undoes; for the
+    others a notice offers **Undo**. Input, lens and speed ramp stay with each file. A
+    preset is applied to every selected file as well.
+11. **Export** with ⌘E. Video is written as HEVC 10-bit, H.264 or ProRes 422 HQ with
+    the original audio; photos as JPEG, HEIC, 16-bit TIFF or PNG. A `.mov` keeps the
+    camera's audio untouched. An `.mp4` cannot hold the X-T4's uncompressed audio, so
+    there it is converted to AAC. With a speed ramp the sound is stretched to fit and
+    written again. When the export finishes, a notice over the picture offers
+    **Show in Finder**.
 
 **Focus mode.** Click the green full-screen button (or choose **View › Focus Mode**,
 ⇧⌘F) and the picture takes the whole screen, with nothing around it. The controls
@@ -102,8 +115,11 @@ LUTs you import are copied into the app's library and stay available. Dropping a
 | Double-click a slider | Reset that slider |
 | Shift-drag a slider | Fine adjustment |
 | Tab, then arrow keys | With *Keyboard navigation* on in System Settings: Tab moves between controls, and the arrow keys change the slider or colour wheel that has focus (Shift for bigger steps) |
+| I / O | Start / end the speed ramp where the clip is now |
 | ⌘Z / ⇧⌘Z | Undo / redo |
-| ⇧⌘C / ⇧⌘V | Copy / paste a grade (the input and lens sections stay with the file) |
+| ⇧⌘C / ⇧⌘V | Copy the grade / paste all of it onto the selected files (input, lens and speed ramp stay with each file) |
+| ⌘-click, ⇧-click a thumbnail | Add it to the selection or take it out / select all up to it |
+| ⇧⌘A | Select all files |
 | ⇧⌘R | Reset the grade |
 
 ## What to know about the colour
@@ -154,12 +170,27 @@ shows is what the export writes.
   knocks it about with calm in between. The picture tilts a little, smears as it moves and
   is zoomed in just enough that its edges never show. It rests while a mask is selected on
   the Masks tab, so the picture stays under the mask's handles.
+- **Speed ramp** (video only). Slow or fast motion over a stretch of the clip, from an
+  eighth of the speed to eight times. Switch it on and a bracket appears over the
+  timeline: drag its two markers, or press **I** and **O** to put the start and the end
+  where the clip is now. *Sine* eases into the new speed by the middle of the stretch
+  and back out; *Saw* builds up steadily and snaps back; *Custom* gets there, holds and
+  comes back, each for as long as *Ramp in* and *Ramp out* say, and *Easing* rounds the
+  corners. The graph shows the speed over the stretch, and the line under it how long the
+  clip becomes. The viewer plays it as the export will write it. The sound slows down
+  and speeds up with the picture, lower and higher like a tape; dust, grain and camera
+  shake keep their own pace.
 - **Light leaks.** Light that gets in at the edges and drifts: deep red where it is weak,
-  then orange and yellow. It only ever adds to the picture.
+  then orange and yellow. It only ever adds to the picture. *Size* makes the patches
+  smaller or larger.
 - **Glitch.** *Digital* takes the picture apart in blocks, in bursts with calm between
   them. *Tape* smears the colour, softens the detail and lets lines slip and drop out.
+  *Size* makes the blocks and lines finer or coarser while as much of the picture is
+  damaged as before.
 - **Old film.** Dust, hairs and scratches that change with every film frame, a lamp that
-  flickers and a frame that wobbles in the gate.
+  flickers and a frame that wobbles in the gate. A scratch keeps its place for a second
+  or two but is never the same line twice: it breaks off, thins out, and is missing from
+  some frames. *Size* makes the dirt finer or coarser.
 - **Noise and grain.** Noise is a camera's: strongest in the shadows, partly coloured and
   new on every frame. Grain is film's.
 
@@ -190,8 +221,9 @@ the system's own.
 
 ## Not in this version
 
-Mask tracking and keyframes, curves, colour-range (HSL) selections, batch export,
-and exporting a grade as a `.cube` file.
+Mask tracking and keyframes, curves, picking a colour range out of the picture (the
+colour mixer works on eight fixed colours), more than one change of speed in a clip,
+batch export, and exporting a grade as a `.cube` file.
 
 ## For developers
 

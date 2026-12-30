@@ -30,6 +30,12 @@ final class PipelineTests: XCTestCase {
             XCTAssertTrue(src.contains("float4 \(slot);"), "missing \(slot)")
         }
         XCTAssertTrue(src.contains("MaskU masks[8];"))
+        XCTAssertTrue(src.contains("float4 mixer[12];"))
+        XCTAssertEqual(GradeUniforms.slotCount, UniformSlot.allCases.count + 8 * 5 + 12)
+        var u = GradeUniforms()
+        u.mixer = (0..<12).map { Vec4(repeating: Float($0)) }
+        XCTAssertEqual(u.values.suffix(12).map(\.x), (0..<12).map(Float.init), "the mixer's table is the end of the block")
+        XCTAssertEqual(u.mask(7, 4), Vec4(repeating: 0))
     }
 
     func testExposureIsStopsInLinearLight() {

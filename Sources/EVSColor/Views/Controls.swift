@@ -82,6 +82,8 @@ struct GradeSlider: View {
     var range: ClosedRange<Double> = -100...100
     var defaultValue: Double = 0
     var decimals = 0
+    /// How the value is written, where that is not as the number it is.
+    var format: ((Double) -> String)?
 
     var body: some View {
         HStack(spacing: Theme.Space.x2) {
@@ -129,6 +131,9 @@ struct GradeSlider: View {
     }
 
     private var formatted: String {
+        if let format {
+            return format(value)
+        }
         let text = String(format: "%.\(decimals)f", value)
         // Avoid showing "-0".
         return Double(text) == 0 ? String(format: "%.\(decimals)f", 0.0) : text

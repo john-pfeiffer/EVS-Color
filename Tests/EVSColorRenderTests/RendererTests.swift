@@ -85,6 +85,82 @@ final class RendererTests: XCTestCase {
         try checkParity("wheels", s)
     }
 
+    func testParityMixer() throws {
+        var one = GradeSettings()
+        one.mixer.orange = MixerAdjustment(hue: 60, saturation: 30, brightness: -40)
+        try checkParity("one colour", one)
+
+        var all = GradeSettings()
+        for (i, band) in MixerBand.allCases.enumerated() {
+            all.mixer[band] = MixerAdjustment(
+                hue: [40.0, -60, 80, -30, 55, -75, 20, -45][i],
+                saturation: [-50.0, 40, -80, 60, 0, 30, -20, 70][i],
+                brightness: [30.0, -60, 0, 45, -80, 20, 60, -35][i])
+        }
+        try checkParity("every colour", all)
+
+        var far = GradeSettings()
+        for band in MixerBand.allCases {
+            far.mixer[band] = MixerAdjustment(hue: 100, saturation: 100, brightness: 100)
+        }
+        try checkParity("as far as it goes", far, tolerance: 0.004)
+        for band in MixerBand.allCases {
+            far.mixer[band] = MixerAdjustment(hue: -100, saturation: -100, brightness: -100)
+        }
+        try checkParity("and the other way", far)
+
+        // With everything else in the grade around it, and a mask after it.
+        var mixed = all
+        mixed.basic.contrast = 25
+        mixed.basic.saturation = 30
+        mixed.basic.vibrance = -20
+        mixed.wheels.midtones = ColorWheel(x: 0.2, y: -0.3, level: 10)
+        var mask = MaskLayer(shape: .radial, name: "Mask")
+        mask.exposure = 0.6
+        mask.saturation = 40
+        mask.lumaEnabled = true
+        mask.lumaLow = 30
+        mixed.masks = [mask]
+        try checkParity("in a full grade", mixed)
+    }
+
+    /// The mixer changes the colour it is told to and no other.
+    func testMixerMovesOneColour() throws {
+        let r = try makeRenderer()
+        let w = 16, h = 8
+        // Four columns: orange, blue, grey, green.
+        let colours: [Vec3] = [Vec3(0.8, 0.5, 0.2), Vec3(0.2, 0.3, 0.8), Vec3(0.5, 0.5, 0.5), Vec3(0.25, 0.7, 0.3)]
+        var pixels = [Float](repeating: 1, count: w * h * 4)
+        for i in 0..<(w * h) {
+            let c = colours[(i % w) / 4]
+            pixels[i * 4] = c.x
+            pixels[i * 4 + 1] = c.y
+            pixels[i * 4 + 2] = c.z
+        }
+        let texture = try r.makeSourceTexture(width: w, height: h, rgba: pixels)
+        let source = FrameSource(pixels: .rgb(texture), storedWidth: w, storedHeight: h)
+        func render(_ configure: (inout GradeSettings) -> Void) throws -> [Vec3] {
+            var settings = GradeSettings()
+            configure(&settings)
+            var options = FrameOptions(settings: settings)
+            options.ditherAmplitude = 0
+            let out = Renderer.readPixels(try r.renderImage(source: source, options: options))
+            return (0..<4).map { pixel(out, w, $0 * 4 + 1, h / 2) }
+        }
+        let plain = try render { _ in }
+        let moved = try render { $0.mixer.orange.hue = 100 }
+        // Orange has become yellow: as much green as red.
+        XCTAssertEqual(moved[0].x, moved[0].y, accuracy: 0.01)
+        XCTAssertGreaterThan(moved[0].y, plain[0].y + 0.03)
+        XCTAssertLessThan(moved[0].x, plain[0].x - 0.1)
+        XCTAssertLessThan(moved[0].z, moved[0].x - 0.3)
+        for i in 1..<4 {
+            XCTAssertEqual(moved[i].x, plain[i].x, accuracy: 0.002)
+            XCTAssertEqual(moved[i].y, plain[i].y, accuracy: 0.002)
+            XCTAssertEqual(moved[i].z, plain[i].z, accuracy: 0.002)
+        }
+    }
+
     func testParityLogProfiles() throws {
         for profile in [InputProfile.fLog, .fLog2, .gpLog, .goProFlat] {
             var s = GradeSettings()

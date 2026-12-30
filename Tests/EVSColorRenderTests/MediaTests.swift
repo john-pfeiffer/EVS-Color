@@ -344,6 +344,160 @@ final class MediaTests: XCTestCase {
         XCTAssertEqual(VideoGeometry.quarterTurns(for: transform), 0, "rotation is baked in, not flagged")
     }
 
+    // MARK: Speed
+
+    /// Where the moving column begins in every frame of a movie.
+    private func columnStarts(_ url: URL) async throws -> [Int] {
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+        ])
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? VideoExportError.cannotRead("test decode") }
+        var starts: [Int] = []
+        while let sample = output.copyNextSampleBuffer() {
+            guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+            starts.append(columnStart(buffer) ?? -1)
+        }
+        return starts
+    }
+
+    /// A stretch of a clip at one speed from its first frame to its last.
+    private func speed(from start: Double, to end: Double, stops: Double) -> GradeSettings {
+        var settings = GradeSettings()
+        settings.speed.enabled = true
+        settings.speed.start = start
+        settings.speed.end = end
+        settings.speed.stops = stops
+        settings.speed.shape = .custom
+        settings.speed.rampIn = 0
+        settings.speed.rampOut = 0
+        return settings
+    }
+
+    private func export(_ source: URL, _ settings: GradeSettings, codec: VideoExportOptions.Codec = .proRes422HQ,
+                        container: VideoExportOptions.Container = .mov) async throws -> URL {
+        var options = VideoExportOptions()
+        options.codec = codec
+        options.container = container
+        let out = FileManager.default.temporaryDirectory
+            .appendingPathComponent("evs-speed-\(UUID().uuidString).\(options.effectiveContainer.fileExtension)")
+        try await VideoExporter().export(
+            source: source, destination: out, settings: settings, techLUT: nil, lookLUT: nil,
+            options: options, progress: { _ in })
+        return out
+    }
+
+    /// At half speed over its middle a clip shows each frame there twice and is longer by
+    /// as much, and its sound slows down with it.
+    func testSlowMotionIsExported() async throws {
+        _ = try makeRenderer()
+        let source = try makeTestMovie(frames: 24, audio: .pcm, fill: fillMovingColumn)
+        defer { try? FileManager.default.removeItem(at: source) }
+        // Frames 6 to 18 of the 24.
+        let out = try await export(source, speed(from: 0.25, to: 0.75, stops: -1))
+        defer { try? FileManager.default.removeItem(at: out) }
+
+        let starts = try await columnStarts(out)
+        XCTAssertEqual(starts.count, 36)
+        for (k, start) in starts.enumerated() {
+            let frame = k < 6 ? k : k < 30 ? 6 + (k - 6) / 2 : k - 12
+            XCTAssertEqual(Double(start), Double(frame * 8), accuracy: 2, "frame \(k) of the result")
+        }
+        let length = try await AVURLAsset(url: out).load(.duration).seconds
+        XCTAssertEqual(length, 1.5, accuracy: 0.02)
+
+        let audio = try await decodeAudio(out)
+        XCTAssertEqual(audio.trackCount, 1)
+        XCTAssertEqual(audio.formatID, kAudioFormatLinearPCM, "uncompressed sound stays uncompressed in a .mov")
+        XCTAssertEqual(audio.seconds, 1.5, accuracy: 0.02)
+        XCTAssertEqual(audio.rms, 5657, accuracy: 500)
+    }
+
+    /// At double speed every other frame of the stretch is left out, here into an .mp4
+    /// with the sound that a GoPro records.
+    func testFastMotionIsExported() async throws {
+        _ = try makeRenderer()
+        let source = try makeTestMovie(frames: 36, audio: .aac, fill: fillMovingColumn)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let original = try await decodeAudio(source)
+        // Frames 12 to 24 of the 36.
+        let out = try await export(source, speed(from: 0.5, to: 1.0, stops: 1), codec: .h264, container: .mp4)
+        defer { try? FileManager.default.removeItem(at: out) }
+
+        let starts = try await columnStarts(out)
+        XCTAssertEqual(starts.count, 30)
+        for (k, start) in starts.enumerated() {
+            let frame = k < 12 ? k : k < 18 ? 12 + (k - 12) * 2 : k + 6
+            XCTAssertEqual(Double(start), Double(frame * 8), accuracy: 3, "frame \(k) of the result")
+        }
+
+        let audio = try await decodeAudio(out)
+        XCTAssertEqual(audio.trackCount, 1)
+        XCTAssertEqual(audio.formatID, kAudioFormatMPEG4AAC)
+        XCTAssertEqual(audio.seconds, original.seconds - 0.25, accuracy: 0.1)
+        XCTAssertEqual(audio.rms, original.rms, accuracy: max(original.rms * 0.15, 50))
+    }
+
+    /// A ramp that eases in and out: the result is as long as the ramp says, and no
+    /// frame of the clip comes before one that was shot earlier.
+    func testSineRampIsExported() async throws {
+        _ = try makeRenderer()
+        let source = try makeTestMovie(frames: 36, audio: .pcm, fill: fillMovingColumn)
+        defer { try? FileManager.default.removeItem(at: source) }
+        var settings = GradeSettings()
+        settings.speed.enabled = true
+        settings.speed.start = 0.25
+        settings.speed.end = 1.25
+        settings.speed.stops = -2
+        settings.speed.shape = .sine
+        let ramp = try XCTUnwrap(SpeedRamp(settings.speed, duration: 1.5))
+        let out = try await export(source, settings)
+        defer { try? FileManager.default.removeItem(at: out) }
+
+        let starts = try await columnStarts(out)
+        XCTAssertEqual(Double(starts.count), ramp.playedDuration * 24, accuracy: 1.5)
+        XCTAssertGreaterThan(starts.count, 48)
+        XCTAssertEqual(starts.first, 0)
+        XCTAssertEqual(Double(starts.last ?? 0), 35 * 8, accuracy: 2)
+        for (k, start) in starts.enumerated() {
+            let moment: Double = ramp.clipTime(forPlayed: Double(k) / 24)
+            let frame: Double = (moment * 24 + 0.01).rounded(.down)
+            XCTAssertEqual(Double(start), frame * 8, accuracy: 2, "frame \(k) of the result")
+        }
+        let audio = try await decodeAudio(out)
+        XCTAssertEqual(audio.seconds, ramp.playedDuration, accuracy: 0.03)
+        XCTAssertEqual(audio.rms, 5657, accuracy: 500)
+    }
+
+    /// Dust is new on every frame of the result, also where slow motion shows one frame
+    /// of the clip twice; without it the two are the same picture.
+    func testEffectsKeepTheirPaceInSlowMotion() async throws {
+        _ = try makeRenderer()
+        let source = try makeTestMovie(frames: 24, fill: fillMovingColumn)
+        defer { try? FileManager.default.removeItem(at: source) }
+        func difference(_ settings: GradeSettings) async throws -> Float {
+            let out = try await export(source, settings)
+            defer { try? FileManager.default.removeItem(at: out) }
+            // Frames 8 and 9 of the result are both frame 7 of the clip.
+            let a = try await decodeMovie(out, frame: 8).firstFrame, b = try await decodeMovie(out, frame: 9).firstFrame
+            var most: Float = 0
+            for (x, y) in zip(a, b) {
+                most = max(most, abs(x - y))
+            }
+            return most
+        }
+        var settings = speed(from: 0.25, to: 0.75, stops: -1)
+        let plain = try await difference(settings)
+        XCTAssertLessThan(plain, 0.01)
+        settings.film.dust = 100
+        let dusty = try await difference(settings)
+        XCTAssertGreaterThan(dusty, 0.03)
+    }
+
     // MARK: Audio
 
     func runExport(_ source: URL, codec: VideoExportOptions.Codec, container: VideoExportOptions.Container) async throws -> URL {

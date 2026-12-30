@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import CoreVideo
+import EVSColorCore
 import EVSColorRender
 
 /// Plays the selected clip. Decoded frames are not drawn by AVFoundation: the viewer
@@ -24,7 +25,17 @@ final class PlayerController: ObservableObject {
         player.currentItem?.asset
     }
 
+    /// Slow or fast motion over a stretch of the clip, or nil to play it as it was shot.
+    var speedRamp: SpeedRamp? {
+        didSet {
+            if speedRamp != oldValue {
+                followSpeed()
+            }
+        }
+    }
+
     private var timeObserver: Any?
+    private var rateObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var isSeeking = false
     private var pendingSeek: CMTime?
@@ -40,6 +51,35 @@ final class PlayerController: ObservableObject {
             Task { @MainActor [weak self] in
                 self?.playbackTimeChanged(seconds)
             }
+        }
+        // More often than the time is shown, so that a change of speed comes on smoothly.
+        rateObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(value: 1, timescale: 60), queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.followSpeed()
+            }
+        }
+    }
+
+    /// How fast the clip plays where it is now.
+    private var wantedRate: Float {
+        guard let ramp = speedRamp else { return 1 }
+        let seconds = player.currentTime().seconds
+        guard seconds.isFinite else { return 1 }
+        // In steps of a twenty-fourth of a stop, which the ear takes for a glide: every
+        // new rate makes the player catch its breath.
+        let stops: Double = (log2(ramp.speed(at: seconds)) * 24).rounded() / 24
+        return Float(pow(2, stops))
+    }
+
+    /// Keeps the speed of playback to the ramp as the clip runs through it.
+    private func followSpeed() {
+        // Only while it is running: at its end the clip has stopped by itself.
+        guard isPlaying, player.rate != 0 else { return }
+        let rate = wantedRate
+        if abs(player.rate - rate) > 0.001 {
+            player.rate = rate
         }
     }
 
@@ -64,6 +104,8 @@ final class PlayerController: ObservableObject {
             kCVPixelBufferMetalCompatibilityKey as String: true,
         ])
         let item = AVPlayerItem(asset: asset)
+        // Slowed down, the sound drops in pitch as a tape would: what the export writes.
+        item.audioTimePitchAlgorithm = .varispeed
         item.add(output)
         player.replaceCurrentItem(with: item)
 
@@ -90,6 +132,7 @@ final class PlayerController: ObservableObject {
         }
         player.replaceCurrentItem(with: nil)
         videoOutput = nil
+        speedRamp = nil
         isLoaded = false
         isPlaying = false
         isSeeking = false
@@ -132,8 +175,8 @@ final class PlayerController: ObservableObject {
             player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
             currentTime = 0
         }
-        player.play()
         isPlaying = true
+        player.rate = wantedRate
     }
 
     func pause() {

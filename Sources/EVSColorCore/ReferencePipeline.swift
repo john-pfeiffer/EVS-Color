@@ -181,6 +181,11 @@ public struct ReferencePipeline {
         // 4. Contrast, tone, wheels, saturation.
         c = primaries(c)
 
+        // 4b. One colour at a time.
+        if u[.lutA].w > 0.5 {
+            c = ColorMixer.apply(c, table: u.mixer)
+        }
+
         // 5. Local adjustments.
         c = applyMasks(c, uv: uv)
 
