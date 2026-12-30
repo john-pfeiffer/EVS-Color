@@ -11,6 +11,9 @@ refresh.
 It needs a Mac running macOS 14 or later. The downloadable build is for Apple Silicon
 and is built and tested on macOS 15 and 26.
 
+There is also a [Windows version](#the-windows-version), built on the same colour
+core. It grades photos and Nikon D300 raw files; video is not in it yet.
+
 ## Getting the app
 
 **Download a build.** Every push builds the app on GitHub. Open the repository's
@@ -27,6 +30,10 @@ then go to **System Settings › Privacy & Security** and choose **Open Anyway**
 ```
 
 That leaves `build/EVS Color.app`, which you can double-click or move to Applications.
+
+**On Windows**, download the `EVS-Color-Windows` artifact of the latest green
+**Windows and Linux** run in the same place, unzip it, and start `EVS Color.exe` in
+the `EVS Color` folder. See [The Windows version](#the-windows-version).
 
 ## Using it
 
@@ -178,6 +185,49 @@ close the app is, and where it is not:
   contrast, brightness, saturation, hue) set in the camera.
 - **Other Nikon cameras** open as before, through macOS.
 
+## The Windows version
+
+The Windows app is a separate program built on the same colour core as the Mac app:
+the grade, the LUT reader, the Nikon raw decoder and the Picture Controls are the same
+code, and the picture is drawn by the same shaders, translated for Direct3D 11. A
+grade made on one opens on the other, and the same file with the same grade gives the
+same picture.
+
+It needs Windows 10 or 11, 64-bit, on an Intel or AMD processor. The download is a
+folder: keep `EVS Color.exe` together with the libraries beside it. It is not signed,
+so the first time Windows may say it protected your PC: choose **More info**, then
+**Run anyway**.
+
+What it does today:
+
+- **Photos**: JPEG, PNG, TIFF, BMP and, where Windows has the codec, HEIC and WebP.
+- **Nikon D300 raw files**, developed by the app itself with the Picture Controls,
+  exactly as described above, and the Picture Controls as LUTs in the LUT library.
+- **The Grade page**: input profile, conversion LUT, Picture Control or gamut, lens
+  straightening, light, colour, the colour mixer, the colour wheels and a look LUT.
+- **The Effects page**, with every effect that applies to a single picture, and the
+  **Masks page**, with the outline and handles on the picture.
+- Presets, Undo and Redo, copying a grade to other files, showing the original
+  (hold `\` or Ctrl+B), a histogram, focus mode (F11), and export as JPEG, TIFF (16
+  bits) or PNG.
+- Grades, presets and LUTs are kept under `AppData\Local\EVS Color` in your user
+  folder.
+
+What it does not do yet:
+
+- **Video.** Clips are not opened, so there is no playback, transport, speed change
+  or video export, and the effects that need frames in a row (Echo, Camera shake) are
+  marked *Video only*.
+- Colour profiles embedded in photos are not read: a picture is taken as sRGB.
+- Export does not carry the camera's metadata over, and cannot write HEIC.
+
+It has only ever run on GitHub's Windows machines, which draw with Windows' software
+renderer: every push builds it there, runs the same pixel-by-pixel tests against the
+CPU reference as on the Mac, and works the packaged app with real mouse and keyboard
+input through opening a raw file, choosing a Picture Control, sliders, Undo, colour
+wheels, effects, a mask, focus mode, export and presets. It has not yet been tried on
+a PC with a real graphics card and screen.
+
 ## Straightening GoPro footage
 
 - **Amount** is how much of the bend is taken out. 100 is right for the full Wide,
@@ -282,13 +332,29 @@ One Swift package, no Xcode project:
 | `evs-ref` | A command-line tool that grades a PPM image or a Nikon D300 raw file through the CPU reference, and writes the Picture Controls as `.cube` files. |
 | `evs-sample` | Writes a sample photo, a short F-Log clip with audio, a chart of lines bent by a wide lens and a scene as a Nikon D300 raw file, for trying the app without camera files. |
 | `evs-pointer` | Sends real mouse moves, clicks and drags, so the GitHub build can exercise the interface. |
+| `CEVSWin` | Windows only: Direct3D 11, the Windows Imaging Component, and the window (Win32, Direct2D, DirectWrite) behind a small C interface. Elsewhere it compiles to stubs, so the rest builds on Linux. |
+| `EVSColorD3D` | The Windows renderer. It takes the Metal shader sources from the core and rewrites them as HLSL, so there is one set of shaders. |
+| `EVSColorWin` | The Windows app: its own small toolkit drawn with Direct2D, following the same theme values as the Mac app. |
 
 ```bash
 swift test
 ```
 
 runs everything. On a Mac that includes the GPU tests, which compare the shader's
-output with the CPU reference pixel by pixel and round-trip real video encodes.
+output with the CPU reference pixel by pixel and round-trip real video encodes. On
+Windows it includes the same comparison for the Direct3D renderer.
+
+The Windows app is built with Swift for Windows (swift.org), which needs Visual
+Studio's C++ tools:
+
+```bash
+swift build --product EVSColorWin
+```
+
+`Scripts/windows/package.ps1 -Out <folder>` makes the folder that is offered as a
+download, and `Scripts/windows/drive.ps1` is what works the app with pointer and
+keyboard in the GitHub build; its screenshots are in the run's `windows-screenshots`
+artifact.
 
 Every control in every state is on one screen, the component gallery. Open it by
 launching the app with `-gallery 1` (2 and 3 are its other pages):

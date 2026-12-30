@@ -303,11 +303,11 @@ try {
     Shot 'focus'
     Move-To ($whole[0] + $whole[2] - 1) ($whole[1] + [int]($whole[3] / 2))
     Settle
-    Expect ((Read-Map).Boxes['tab.Grade'] -ne $null) 'in focus mode the controls come in at the right edge'
+    Expect ($null -ne (Read-Map).Boxes['tab.Grade']) 'in focus mode the controls come in at the right edge'
     Shot 'focus-controls'
     Move-To ($whole[0] + [int]($whole[2] / 2)) ($whole[1] + [int]($whole[3] / 2))
     Settle
-    Expect ((Read-Map).Boxes['tab.Grade'] -eq $null) 'and go again when the pointer is back on the picture'
+    Expect ($null -eq (Read-Map).Boxes['tab.Grade']) 'and go again when the pointer is back on the picture'
     Key $VK.Escape
     Settle
     Expect ((Read-Map).State['focus'] -eq '0') 'Esc leaves focus mode'
