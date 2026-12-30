@@ -76,7 +76,8 @@ jobs:
 
       - name: Test
         run: |
-          Scripts/ci-run.sh swift test
+          STATUS=0
+          Scripts/ci-run.sh swift test || STATUS=$?
           SUMMARY="$(grep -E "Executed [0-9]+ tests" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^[[:space:]]*//')"
           echo "::notice title=Tests windows::${SUMMARY:-no summary found}"
           # What the Direct3D tests say about themselves: here they run on Windows' own
@@ -84,3 +85,4 @@ jobs:
           NOTE="$(grep -E "EVS-NOTE" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^.*EVS-NOTE //')"
           SKIPPED="$(grep -cE "^Test Case .* skipped" "$RUNNER_TEMP/ci-run.log" || true)"
           echo "::notice title=Direct3D windows::${NOTE:-no shaders were compiled}; $SKIPPED tests skipped"
+          exit $STATUS

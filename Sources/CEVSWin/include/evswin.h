@@ -109,6 +109,136 @@ typedef enum {
 int evs_image_save(const uint16_t *path, EVSFileType type, int width, int height, const uint16_t *pixels, float quality,
                    char *message, int messageSize);
 
+// ---------------------------------------------------------------- window
+
+// A window with a menu bar, drawn by the app itself: the picture with Direct3D, the
+// controls around it with Direct2D and DirectWrite. Positions and sizes are in points,
+// which are pixels on an ordinary screen and more of them on a dense one.
+typedef struct EVSWindow EVSWindow;
+typedef struct EVSMenu EVSMenu;
+
+typedef enum {
+    EVSEventNone = 0,
+    EVSEventClose = 1,
+    EVSEventResize = 2,
+    EVSEventMouseMove = 3,
+    EVSEventMouseDown = 4,
+    EVSEventMouseUp = 5,
+    EVSEventMouseWheel = 6,
+    EVSEventMouseLeave = 7,
+    EVSEventKeyDown = 8,
+    EVSEventCharacter = 9,
+    // A menu item or a shortcut, with its number in `code`.
+    EVSEventCommand = 10,
+    // Files were dropped on the window: see evs_window_dropped_file.
+    EVSEventDropFiles = 11,
+    EVSEventTimer = 12
+} EVSEventKind;
+
+#define EVS_MODIFIER_SHIFT 1
+#define EVS_MODIFIER_CONTROL 2
+#define EVS_MODIFIER_ALT 4
+
+typedef struct {
+    EVSEventKind kind;
+    // Where the pointer is.
+    float x, y;
+    // How far the wheel turned, in notches: up is positive.
+    float delta;
+    // 0 the left button, 1 the right, 2 the middle one.
+    int button;
+    // 2 for the second press of a double click.
+    int clicks;
+    // The key (a Windows virtual-key code), the character typed (UTF-16) or the command.
+    int code;
+    int modifiers;
+} EVSEvent;
+
+typedef void (*EVSPaint)(void *context);
+
+EVSWindow *evs_window_create(EVSGpu *gpu, const uint16_t *title, int width, int height, int minWidth, int minHeight,
+                             char *message, int messageSize);
+void evs_window_destroy(EVSWindow *window);
+void evs_window_show(EVSWindow *window);
+void evs_window_set_title(EVSWindow *window, const uint16_t *title);
+// The size of what the app draws in, and how many pixels a point is.
+void evs_window_size(EVSWindow *window, float *width, float *height, float *scale);
+// Called whenever the window has to be drawn anew, also while it is being resized.
+void evs_window_on_paint(EVSWindow *window, EVSPaint paint, void *context);
+// Asks for the window to be drawn anew soon.
+void evs_window_invalidate(EVSWindow *window);
+// The next thing that happened. With `wait` it waits for one; without, `kind` is
+// EVSEventNone when there is none. 0 once the app is to end.
+int evs_window_next_event(EVSWindow *window, EVSEvent *event, int wait);
+// An EVSEventTimer every so many milliseconds; 0 stops it.
+void evs_window_set_timer(EVSWindow *window, int milliseconds);
+// Ends the app's loop of events.
+void evs_window_quit(EVSWindow *window);
+// The files of the last drop: how many, and each one's path as UTF-16.
+int evs_window_dropped_count(EVSWindow *window);
+int evs_window_dropped_file(EVSWindow *window, int index, uint16_t *path, int capacity);
+
+// Drawing, between begin and end. Colours are 0xRRGGBBAA.
+int evs_draw_begin(EVSWindow *window, uint32_t background);
+// Shows what was drawn. 1 on success.
+int evs_draw_end(EVSWindow *window);
+void evs_draw_rect(EVSWindow *window, float x, float y, float width, float height, float radius, uint32_t color);
+void evs_draw_frame(EVSWindow *window, float x, float y, float width, float height, float radius, float line, uint32_t color);
+void evs_draw_line(EVSWindow *window, float x0, float y0, float x1, float y1, float line, uint32_t color);
+void evs_draw_ellipse(EVSWindow *window, float x, float y, float radiusX, float radiusY, uint32_t color);
+// The shape between a row of points (x, y pairs) and the line `base` below them.
+// With `add`, its light adds to what is there.
+void evs_draw_area(EVSWindow *window, const float *points, int count, float base, uint32_t color, int add);
+
+#define EVS_TEXT_CENTER 1
+#define EVS_TEXT_RIGHT 2
+// 400 is regular, 500 medium, 600 semibold, 700 bold.
+void evs_draw_text(EVSWindow *window, const uint16_t *text, float x, float y, float width, float height, float size,
+                   int weight, int flags, uint32_t color);
+float evs_text_width(EVSWindow *window, const uint16_t *text, float size, int weight);
+// A picture (one level, 8 bits) drawn into a rectangle, with rounded corners if asked.
+void evs_draw_texture(EVSWindow *window, EVSTexture *texture, float x, float y, float width, float height, float radius,
+                      float opacity);
+void evs_draw_clip(EVSWindow *window, float x, float y, float width, float height);
+void evs_draw_unclip(EVSWindow *window);
+
+// Menus. Flags of an item:
+#define EVS_MENU_CHECKED 1
+#define EVS_MENU_DISABLED 2
+EVSMenu *evs_menu_create(int popup);
+void evs_menu_add(EVSMenu *menu, int command, const uint16_t *title, int flags);
+void evs_menu_add_separator(EVSMenu *menu);
+// The submenu becomes part of the menu.
+void evs_menu_add_submenu(EVSMenu *menu, const uint16_t *title, EVSMenu *submenu);
+void evs_menu_destroy(EVSMenu *menu);
+// The window's menu bar, which the window then owns.
+void evs_window_set_menu(EVSWindow *window, EVSMenu *menu);
+// Shows a menu at a place in the window and waits. The command chosen, or 0.
+int evs_menu_popup(EVSWindow *window, EVSMenu *menu, float x, float y);
+
+typedef struct {
+    int modifiers;
+    // A virtual-key code.
+    int key;
+    int command;
+} EVSShortcut;
+void evs_window_set_shortcuts(EVSWindow *window, const EVSShortcut *shortcuts, int count);
+
+// Windows' own dialogs. `kinds` names the files to show, as "Pictures|*.jpg;*.png|All files|*.*".
+// The paths chosen come back as UTF-16, each ended by a zero; the result is how many.
+int evs_dialog_open(EVSWindow *window, const uint16_t *title, const uint16_t *kinds, int many, uint16_t *paths, int capacity);
+// 1 with the path when a place was chosen. `kind` is which of the kinds, from 0, in and out.
+int evs_dialog_save(EVSWindow *window, const uint16_t *title, const uint16_t *name, const uint16_t *kinds, int *kind,
+                    uint16_t *path, int capacity);
+// 1 for OK or Yes. `buttons`: 0 OK, 1 OK and Cancel, 2 Yes and No.
+int evs_dialog_message(EVSWindow *window, const uint16_t *title, const uint16_t *text, int warning, int buttons);
+// Shows a file in its folder.
+void evs_shell_reveal(const uint16_t *path);
+
+int evs_clipboard_set(EVSWindow *window, const uint16_t *text);
+// How many UTF-16 units were read, without the zero at the end.
+int evs_clipboard_get(EVSWindow *window, uint16_t *text, int capacity);
+
 #ifdef __cplusplus
 }
 #endif

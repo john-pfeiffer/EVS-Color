@@ -14,7 +14,8 @@ final class PhotoTests: XCTestCase {
         print("EVS-NOTE \(names.count) shaders compiled in \(String(format: "%.1f", seconds)) s on \(r.device.name)")
     }
 
-    /// A picture with something in every corner and every channel.
+    /// A picture with something in every corner and every channel, and nothing so fine
+    /// that a JPEG would blur it.
     private func gradient(_ w: Int, _ h: Int) -> [Float] {
         var px = [Float](repeating: 1, count: w * h * 4)
         for y in 0..<h {
@@ -22,7 +23,7 @@ final class PhotoTests: XCTestCase {
                 let i = (y * w + x) * 4
                 px[i] = Float(x) / Float(w - 1)
                 px[i + 1] = Float(y) / Float(h - 1)
-                px[i + 2] = Float((x + y) % 16) / 15
+                px[i + 2] = 1 - (Float(x) / Float(w - 1) + Float(y) / Float(h - 1)) / 2
             }
         }
         return px
