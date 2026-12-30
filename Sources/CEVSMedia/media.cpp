@@ -24,9 +24,65 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
-#include <algorithm>
-#include <string>
-#include <vector>
+#include <stdlib.h>
+
+// Not the C++ standard library: Visual Studio's refuses compilers other than the one
+// it was written for, and what is used of it here is little.
+
+static inline int atLeast(int value, int least) { return value < least ? least : value; }
+static inline int atMost(int value, int most) { return value > most ? most : value; }
+static inline size_t lesser(size_t a, size_t b) { return a < b ? a : b; }
+
+// Samples in a row, which grows as needed and keeps its room when it is emptied.
+template <typename T>
+struct Row {
+    T *items = nullptr;
+    size_t count = 0;
+    size_t room = 0;
+
+    Row() = default;
+    Row(const Row &) = delete;
+    Row &operator=(const Row &) = delete;
+    ~Row() { free(items); }
+
+    T *data() { return items; }
+    size_t size() const { return count; }
+    void clear() { count = 0; }
+
+    // False when there is no memory for it: the row is then as it was.
+    bool resize(size_t wanted) {
+        if (wanted > room) {
+            size_t more = room * 2 > wanted ? room * 2 : wanted;
+            T *grown = (T *)realloc(items, more * sizeof(T));
+            if (!grown) {
+                return false;
+            }
+            items = grown;
+            room = more;
+        }
+        count = wanted;
+        return true;
+    }
+
+    bool append(const T *more, size_t howMany) {
+        size_t at = count;
+        if (!resize(at + howMany)) {
+            return false;
+        }
+        memcpy(items + at, more, howMany * sizeof(T));
+        return true;
+    }
+
+    // Lets go of the first `howMany`.
+    void dropFirst(size_t howMany) {
+        if (howMany >= count) {
+            count = 0;
+            return;
+        }
+        memmove(items, items + howMany, (count - howMany) * sizeof(T));
+        count -= howMany;
+    }
+};
 
 static void sayError(char *message, int size, const char *what, int code) {
     if (message && size > 0) {
@@ -60,14 +116,14 @@ struct EVSMovie {
     // Video.
     SwsContext *scaler = nullptr;
     int scalerFormat = -1, scalerWidth = 0, scalerHeight = 0;
-    std::vector<uint16_t> luma, chroma;
+    Row<uint16_t> luma, chroma;
     double skipUntil = -1;
     bool videoEnded = false, videoDraining = false;
 
     // Sound.
     SwrContext *resampler = nullptr;
     int outRate = 0, outChannels = 0;
-    std::vector<float> pending;
+    Row<float> pending;
     size_t pendingAt = 0;
     double pendingTime = 0;
     bool pendingTimed = false;
@@ -296,8 +352,9 @@ static bool store(EVSMovie *movie, const AVFrame *decoded, EVSMovieFrame *out) {
 
     int width = frame->width, height = frame->height;
     int chromaWidth = (width + 1) / 2, chromaHeight = (height + 1) / 2;
-    movie->luma.resize((size_t)width * (size_t)height);
-    movie->chroma.resize((size_t)chromaWidth * (size_t)chromaHeight * 2);
+    if (!movie->luma.resize((size_t)width * (size_t)height) || !movie->chroma.resize((size_t)chromaWidth * (size_t)chromaHeight * 2)) {
+        return false;
+    }
     uint16_t *luma = movie->luma.data(), *chroma = movie->chroma.data();
     int depth = 8;
     switch (format) {
@@ -500,7 +557,10 @@ static int moreSound(EVSMovie *movie) {
                 return -1;
             }
             size_t at = movie->pending.size();
-            movie->pending.resize(at + (size_t)room * (size_t)channels);
+            if (!movie->pending.resize(at + (size_t)room * (size_t)channels)) {
+                av_frame_unref(frame);
+                return -1;
+            }
             uint8_t *to[1] = { (uint8_t *)(movie->pending.data() + at) };
             int made = swr_convert(movie->resampler, to, room, (const uint8_t **)frame->extended_data, frame->nb_samples);
             av_frame_unref(frame);
@@ -595,7 +655,7 @@ int evs_movie_read_audio(EVSMovie *movie, float *samples, int frames, int rate, 
         if (written == 0 && time) {
             *time = movie->pendingTime;
         }
-        size_t take = std::min(have, (size_t)(frames - written));
+        size_t take = lesser(have, (size_t)(frames - written));
         memcpy(samples + (size_t)written * (size_t)channels, movie->pending.data() + movie->pendingAt, take * (size_t)channels * sizeof(float));
         movie->pendingAt += take * (size_t)channels;
         movie->pendingTime += (double)take / rate;
@@ -613,8 +673,8 @@ struct EVSMovieWriter {
     AVFrame *videoFrame = nullptr, *audioFrame = nullptr;
     AVPacket *packet = nullptr;
     SwsContext *scaler = nullptr;
-    std::string encoder;
-    std::vector<float> sound;
+    char encoder[64] = {};
+    Row<float> sound;
     int64_t videoFrames = 0, audioSamples = 0;
     int channels = 0;
     bool headerWritten = false;
@@ -663,7 +723,7 @@ static AVPixelFormat inputOf(const char *encoder, int codec) {
     return AV_PIX_FMT_YUV420P;
 }
 
-static AVCodecContext *openEncoder(int codec, int width, int height, AVRational rate, int64_t bitRate, bool globalHeader, std::string *name) {
+static AVCodecContext *openEncoder(int codec, int width, int height, AVRational rate, int64_t bitRate, bool globalHeader, char *name, size_t nameSize) {
     for (const char *const *candidate = encodersFor(codec); *candidate; candidate++) {
         const AVCodec *encoder = avcodec_find_encoder_by_name(*candidate);
         if (!encoder) {
@@ -704,7 +764,7 @@ static AVCodecContext *openEncoder(int codec, int width, int height, AVRational 
         av_dict_free(&options);
         if (opened == 0) {
             if (name) {
-                *name = *candidate;
+                snprintf(name, nameSize, "%s", *candidate);
             }
             return context;
         }
@@ -714,7 +774,7 @@ static AVCodecContext *openEncoder(int codec, int width, int height, AVRational 
 }
 
 int evs_writer_available(int codec, int width, int height) {
-    AVCodecContext *context = openEncoder(codec, width & ~1, height & ~1, AVRational{ 30, 1 }, 8000000, true, nullptr);
+    AVCodecContext *context = openEncoder(codec, width & ~1, height & ~1, AVRational{ 30, 1 }, 8000000, true, nullptr, 0);
     if (!context) {
         return 0;
     }
@@ -757,7 +817,7 @@ EVSMovieWriter *evs_writer_open(const char *path, const EVSMovieWriterSettings *
     }
     bool globalHeader = (writer->format->oformat->flags & AVFMT_GLOBALHEADER) != 0;
     AVRational rate = { settings->rateNumerator, settings->rateDenominator };
-    writer->video = openEncoder(settings->codec, settings->width, settings->height, rate, settings->bitRate, globalHeader, &writer->encoder);
+    writer->video = openEncoder(settings->codec, settings->width, settings->height, rate, settings->bitRate, globalHeader, writer->encoder, sizeof(writer->encoder));
     if (!writer->video) {
         say(message, messageSize, "this PC has no encoder for that kind of video");
         freeWriter(writer);
@@ -853,7 +913,7 @@ EVSMovieWriter *evs_writer_open(const char *path, const EVSMovieWriterSettings *
 
 void evs_writer_describe(EVSMovieWriter *writer, char *text, int size) {
     if (writer && text && size > 0) {
-        snprintf(text, (size_t)size, "%s", writer->encoder.c_str());
+        snprintf(text, (size_t)size, "%s", writer->encoder);
     }
 }
 
@@ -901,6 +961,124 @@ int evs_writer_video(EVSMovieWriter *writer, const uint16_t *pixels, int stride)
     return 1;
 }
 
+int evs_writer_bit_depth(EVSMovieWriter *writer) {
+    if (!writer) {
+        return 0;
+    }
+    const AVPixFmtDescriptor *form = av_pix_fmt_desc_get(writer->video->pix_fmt);
+    return form ? form->comp[0].depth : 8;
+}
+
+int evs_writer_planes(EVSMovieWriter *writer, const uint16_t *luma, int lumaStride, const uint16_t *chroma, int chromaStride) {
+    if (!writer || !luma || !chroma || writer->failed) {
+        return 0;
+    }
+    AVFrame *frame = writer->videoFrame;
+    if (av_frame_make_writable(frame) < 0) {
+        writer->failed = AVERROR(ENOMEM);
+        return 0;
+    }
+    const int width = frame->width, height = frame->height;
+    const int chromaWidth = width / 2, chromaHeight = height / 2;
+    const AVPixelFormat format = (AVPixelFormat)frame->format;
+    const bool ten = format == AV_PIX_FMT_P010LE || format == AV_PIX_FMT_YUV420P10LE || format == AV_PIX_FMT_YUV422P10LE;
+    // The samples have the value in their top bits: here it comes down to the bits the
+    // encoder takes, rounded.
+    const int shift = ten ? 6 : 8, half = ten ? 32 : 128, top = ten ? 1023 : 255;
+    // P010 keeps its ten bits at the top of sixteen.
+    const int lift = format == AV_PIX_FMT_P010LE ? 6 : 0;
+    auto code = [=](int value) {
+        int coded = (value + half) >> shift;
+        return coded > top ? top : coded;
+    };
+    auto lumaRow = [=](int y) { return (const uint16_t *)((const uint8_t *)luma + (ptrdiff_t)y * lumaStride); };
+    auto chromaRow = [=](int y) {
+        return (const uint16_t *)((const uint8_t *)chroma + (ptrdiff_t)atMost(atLeast(y, 0), chromaHeight - 1) * chromaStride);
+    };
+
+    for (int y = 0; y < height; y++) {
+        const uint16_t *from = lumaRow(y);
+        if (ten) {
+            uint16_t *to = (uint16_t *)(frame->data[0] + (ptrdiff_t)y * frame->linesize[0]);
+            for (int x = 0; x < width; x++) {
+                to[x] = (uint16_t)(code(from[x]) << lift);
+            }
+        } else {
+            uint8_t *to = frame->data[0] + (ptrdiff_t)y * frame->linesize[0];
+            for (int x = 0; x < width; x++) {
+                to[x] = (uint8_t)code(from[x]);
+            }
+        }
+    }
+    switch (format) {
+    case AV_PIX_FMT_NV12:
+        for (int y = 0; y < chromaHeight; y++) {
+            const uint16_t *from = chromaRow(y);
+            uint8_t *to = frame->data[1] + (ptrdiff_t)y * frame->linesize[1];
+            for (int x = 0; x < chromaWidth * 2; x++) {
+                to[x] = (uint8_t)code(from[x]);
+            }
+        }
+        break;
+    case AV_PIX_FMT_P010LE:
+        for (int y = 0; y < chromaHeight; y++) {
+            const uint16_t *from = chromaRow(y);
+            uint16_t *to = (uint16_t *)(frame->data[1] + (ptrdiff_t)y * frame->linesize[1]);
+            for (int x = 0; x < chromaWidth * 2; x++) {
+                to[x] = (uint16_t)(code(from[x]) << 6);
+            }
+        }
+        break;
+    case AV_PIX_FMT_YUV420P:
+        for (int y = 0; y < chromaHeight; y++) {
+            const uint16_t *from = chromaRow(y);
+            uint8_t *cb = frame->data[1] + (ptrdiff_t)y * frame->linesize[1];
+            uint8_t *cr = frame->data[2] + (ptrdiff_t)y * frame->linesize[2];
+            for (int x = 0; x < chromaWidth; x++) {
+                cb[x] = (uint8_t)code(from[2 * x]);
+                cr[x] = (uint8_t)code(from[2 * x + 1]);
+            }
+        }
+        break;
+    case AV_PIX_FMT_YUV420P10LE:
+        for (int y = 0; y < chromaHeight; y++) {
+            const uint16_t *from = chromaRow(y);
+            uint16_t *cb = (uint16_t *)(frame->data[1] + (ptrdiff_t)y * frame->linesize[1]);
+            uint16_t *cr = (uint16_t *)(frame->data[2] + (ptrdiff_t)y * frame->linesize[2]);
+            for (int x = 0; x < chromaWidth; x++) {
+                cb[x] = (uint16_t)code(from[2 * x]);
+                cr[x] = (uint16_t)code(from[2 * x + 1]);
+            }
+        }
+        break;
+    case AV_PIX_FMT_YUV422P10LE:
+        // A row of chroma for every row of the picture. The rows that came in lie
+        // between two rows of the picture each, so each row here is three parts the
+        // nearer of them and one part the next.
+        for (int y = 0; y < height; y++) {
+            const uint16_t *near = chromaRow(y / 2);
+            const uint16_t *next = chromaRow(y % 2 == 0 ? y / 2 - 1 : y / 2 + 1);
+            uint16_t *cb = (uint16_t *)(frame->data[1] + (ptrdiff_t)y * frame->linesize[1]);
+            uint16_t *cr = (uint16_t *)(frame->data[2] + (ptrdiff_t)y * frame->linesize[2]);
+            for (int x = 0; x < chromaWidth; x++) {
+                cb[x] = (uint16_t)code((3 * near[2 * x] + next[2 * x] + 2) >> 2);
+                cr[x] = (uint16_t)code((3 * near[2 * x + 1] + next[2 * x + 1] + 2) >> 2);
+            }
+        }
+        break;
+    default:
+        writer->failed = AVERROR(EINVAL);
+        return 0;
+    }
+    frame->pts = writer->videoFrames++;
+    int error = encode(writer, writer->video, writer->videoStream, frame);
+    if (error < 0) {
+        writer->failed = error;
+        return 0;
+    }
+    return 1;
+}
+
 /// Sends the sound that has been collected, a frame of the encoder's size at a time;
 /// with `all`, what is left over too.
 static int sendSound(EVSMovieWriter *writer, bool all) {
@@ -912,7 +1090,7 @@ static int sendSound(EVSMovieWriter *writer, bool all) {
         if (have == 0 || (have < (size_t)size && !all)) {
             break;
         }
-        int count = (int)std::min(have, (size_t)size);
+        int count = (int)lesser(have, (size_t)size);
         AVFrame *frame = writer->audioFrame;
         av_frame_unref(frame);
         frame->format = AV_SAMPLE_FMT_FLTP;
@@ -937,7 +1115,7 @@ static int sendSound(EVSMovieWriter *writer, bool all) {
             return error;
         }
     }
-    writer->sound.erase(writer->sound.begin(), writer->sound.begin() + (ptrdiff_t)at);
+    writer->sound.dropFirst(at);
     return 0;
 }
 
@@ -945,7 +1123,10 @@ int evs_writer_audio(EVSMovieWriter *writer, const float *samples, int frames) {
     if (!writer || !writer->audio || !samples || frames < 1 || writer->failed) {
         return 0;
     }
-    writer->sound.insert(writer->sound.end(), samples, samples + (size_t)frames * (size_t)writer->channels);
+    if (!writer->sound.append(samples, (size_t)frames * (size_t)writer->channels)) {
+        writer->failed = AVERROR(ENOMEM);
+        return 0;
+    }
     int error = sendSound(writer, false);
     if (error < 0) {
         writer->failed = error;
@@ -1017,6 +1198,8 @@ void evs_writer_describe(EVSMovieWriter *, char *text, int size) {
     say(text, size, "");
 }
 int evs_writer_video(EVSMovieWriter *, const uint16_t *, int) { return 0; }
+int evs_writer_bit_depth(EVSMovieWriter *) { return 0; }
+int evs_writer_planes(EVSMovieWriter *, const uint16_t *, int, const uint16_t *, int) { return 0; }
 int evs_writer_audio(EVSMovieWriter *, const float *, int) { return 0; }
 int evs_writer_close(EVSMovieWriter *, char *message, int messageSize) {
     say(message, messageSize, kMissing);

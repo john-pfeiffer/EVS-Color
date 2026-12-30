@@ -606,6 +606,22 @@ public enum CameraName {
         return make.isEmpty ? nil : make
     }
 
+    /// Cameras that write no make or model into their video files can still be told
+    /// apart by how they name them. `name` is the file's name without its ending.
+    public static func fromFileName(_ name: String) -> String? {
+        let upper = name.uppercased()
+        func digits(after prefix: String) -> Bool {
+            guard upper.hasPrefix(prefix) else { return false }
+            let rest = upper.dropFirst(prefix.count)
+            return rest.count >= 4 && rest.allSatisfy { $0.isNumber }
+        }
+        for prefix in ["GX", "GH", "GOPR", "GP", "GL", "GS"] where digits(after: prefix) {
+            return "GoPro"
+        }
+        if digits(after: "DSCF") { return "FUJIFILM" }
+        return nil
+    }
+
     /// What input settings are remembered under. A camera's raw files have their own
     /// entry: they need a different profile from its JPEG files and its video.
     public static func memoryKey(camera: String, raw: Bool) -> String {

@@ -262,6 +262,24 @@ public final class MovieWriter {
         }
     }
 
+    /// How many bits a sample the encoder takes: 8 or 10.
+    public var bitDepth: Int {
+        Int(evs_writer_bit_depth(pointer))
+    }
+
+    /// How R′G′B′ for display becomes the samples `write(luma:chroma:)` takes.
+    public var rows: [Vec4] {
+        YCbCr.fromRGBRows(matrix: .bt709, bitDepth: bitDepth, containerBits: 16, fullRange: false)
+    }
+
+    /// The next frame as two planes: luma, and Cb and Cr side by side at half the size
+    /// each way, as 16-bit samples with the value in the top bits. Strides in bytes.
+    public func write(luma: UnsafePointer<UInt16>, lumaStride: Int, chroma: UnsafePointer<UInt16>, chromaStride: Int) throws {
+        guard evs_writer_planes(pointer, luma, Int32(lumaStride), chroma, Int32(chromaStride)) != 0 else {
+            throw MediaError("\(url.lastPathComponent): a frame could not be written")
+        }
+    }
+
     /// More sound, the channels side by side.
     public func write(audio samples: [Float]) throws {
         guard channels > 0, !samples.isEmpty else { return }

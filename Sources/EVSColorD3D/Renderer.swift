@@ -73,6 +73,11 @@ public final class Renderer {
     private var stageLevels: [[GPUTexture]] = []
     /// The whole picture with every other effect, for a glitch to take apart.
     private var finished: GPUTexture?
+    /// Small copies of the frames before this one, for the echo.
+    private let history = FrameHistory()
+    /// The file's frame with earlier ones on top, which the grade then starts from.
+    private var echoStage: GPUTexture?
+    private var echoLevels: [GPUTexture] = []
 
     /// Called, before `encode` returns, with the histogram of a frame that asked for one.
     public var onHistogram: ((Histogram) -> Void)?
@@ -250,9 +255,6 @@ public final class Renderer {
     }
 
     /// Draws `source` into `target`, in as many passes as the settings call for.
-    ///
-    /// Earlier frames over this one (the echo) come with video, which this renderer does
-    /// not play yet: a photo has none.
     public func encode(source: FrameSource, options: FrameOptions, view: ViewTransform, target: GPUTexture) throws {
         let settings = options.settings
         let fx = Renderer.effectsSize(displayWidth: source.displayWidth, displayHeight: source.displayHeight)
@@ -292,6 +294,36 @@ public final class Renderer {
         var prepared: GPUTexture?
         u[.stageMap] = grid.map
         u[.stageSize] = Vec4(Float(grid.width), Float(grid.height), 1 / Float(grid.width), 1 / Float(grid.height))
+
+        // --- Echo: earlier frames over this one ---------------------------------------
+        if !options.bypass, settings.echo.isOn, let time = options.time {
+            let copies = try echoCopies(uniforms: u, textures: [texA, texB], source: source, echo: settings.echo, time: time)
+            if !copies.isEmpty {
+                let total = 1 + copies.reduce(0) { $0 + $1.weight }
+                let w = (0..<EchoSettings.maxCopies).map { $0 < copies.count ? Float(copies[$0].weight) : 0 }
+                if let t = echoStage, t.width == grid.width, t.height == grid.height, t.mipmapLevelCount >= levels {
+                } else {
+                    let t = try makeStage(grid, levels: levels)
+                    echoStage = t
+                    echoLevels = t.levelViews()
+                }
+                guard let t = echoStage else { throw RendererError.resource("echo") }
+                var eu = u
+                eu[.viewA] = grid.view
+                eu[.echoA] = Vec4(Float(copies.count), w[0], w[1], w[2])
+                eu[.echoB] = Vec4(w[3], w[4], w[5], Float(1 / total))
+                let frames: [GPUTexture?] = (0..<EchoSettings.maxCopies).map { $0 < copies.count ? copies[$0].texture : nil }
+                try runPass(target: echoLevels[0], fragment: "evs_echo_fragment", uniforms: eu,
+                            textures: [texA, texB, nil, nil, nil, nil, lensTable] + frames)
+                try buildPyramid(views: Array(echoLevels.prefix(levels)))
+                start = 1
+                prepared = t
+            }
+        } else if options.time == nil || !settings.echo.isOn {
+            echoStage = nil
+            echoLevels = []
+            history.removeAll()
+        }
 
         // --- The graded picture, for the effects that need all of it --------------------
         var smears = options.bypass ? [] : FramePlan.shakeSmear(options, aspect: Double(source.aspect), height: Double(grid.height)).map { [$0] } ?? []
@@ -400,6 +432,65 @@ public final class Renderer {
         fu[.stageA].z = 1
         try runPass(target: finished, fragment: "evs_main_fragment", uniforms: fu, textures: inputs, marks: marks)
         try runPass(target: target, fragment: "evs_glitch_fragment", uniforms: u, textures: [finished])
+    }
+
+    // MARK: - Earlier frames
+
+    /// True when the frames an echo needs at `time` are not all here, because the viewer
+    /// jumped to a new place in the clip.
+    public func needsEarlierFrames(for echo: EchoSettings, at time: Double, frameDuration: Double) -> Bool {
+        // The exact frames, not ones next to them, so a paused picture is what gets
+        // exported: a frame that began a whole frame earlier has been replaced since.
+        let step = min(frameDuration - FrameHistory.sameFrame / 2, FramePlan.longestStep)
+        return echo.isOn && FramePlan.echoTimes(echo, at: time).contains {
+            $0 >= -FrameHistory.sameFrame && history.frame(at: $0, step: step) == nil
+        }
+    }
+
+    /// Lets go of the kept frames, for when another clip is opened.
+    public func forgetEarlierFrames() {
+        history.removeAll()
+    }
+
+    /// Keeps a frame for the echoes of the ones after it.
+    public func keep(_ source: FrameSource, time: Double, echo: EchoSettings, current: Double) throws {
+        guard !history.contains(time) else { return }
+        var options = FrameOptions(settings: GradeSettings())
+        options.time = time
+        let u = uniforms(for: source, options: options, view: .identity, effectsSize: (1, 1))
+        try keep(uniforms: u, textures: Renderer.planes(source), source: source, echo: echo, time: time, current: current)
+    }
+
+    private static func planes(_ source: FrameSource) -> [GPUTexture?] {
+        switch source.pixels {
+        case .rgb(let t): return [t, nil]
+        case .yuv(let luma, let chroma, _, _): return [luma, chroma]
+        }
+    }
+
+    private func keep(uniforms u: GradeUniforms, textures: [GPUTexture?], source: FrameSource, echo: EchoSettings, time: Double,
+                      current: Double) throws {
+        let reach = echo.interval * Double(echo.copyCount)
+        // Enough room for 60 frames a second; at higher rates some are passed over.
+        let size = FrameHistory.copySize(width: source.storedWidth, height: source.storedHeight, count: Int((reach + 0.2) * 60) + 1)
+        guard let copy = history.makeRoom(for: time, current: current, reach: reach, width: size.width, height: size.height, device: device) else {
+            throw RendererError.resource("earlier frames")
+        }
+        var ku = u
+        ku[.viewA] = Vec4(1 / Float(copy.width), 1 / Float(copy.height), 0, 0)
+        try runPass(target: copy, fragment: "evs_keep_fragment", uniforms: ku, textures: textures)
+    }
+
+    /// The earlier frames to show with the one at `time`, newest first, and how strongly.
+    /// Near the start of the clip, or right after a jump, there are fewer of them.
+    private func echoCopies(uniforms u: GradeUniforms, textures: [GPUTexture?], source: FrameSource, echo: EchoSettings,
+                            time: Double) throws -> [(texture: GPUTexture, weight: Double)] {
+        if !history.contains(time), !history.hasNeighbour(before: time) {
+            try keep(uniforms: u, textures: textures, source: source, echo: echo, time: time, current: time)
+        }
+        return zip(FramePlan.echoTimes(echo, at: time), echo.weights).compactMap { moment, weight in
+            history.frame(at: moment, step: FramePlan.longestStep).map { ($0, weight) }
+        }
     }
 
     /// Converts a rendered R′G′B′ texture into the two planes of a Y′CbCr frame.

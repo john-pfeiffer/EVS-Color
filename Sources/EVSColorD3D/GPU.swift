@@ -18,7 +18,7 @@ public enum RendererError: Error, LocalizedError {
 
 /// What a texture holds in each pixel.
 public enum GPUFormat {
-    case rgba8, bgra8, rgba16, rgba16Float, rgba32Float, r16, rg16, rg32Float
+    case rgba8, bgra8, rgba16, rgba16Float, rgba32Float, r16, rg16, rg32Float, rgb10a2
 
     var native: EVSFormat {
         switch self {
@@ -30,12 +30,13 @@ public enum GPUFormat {
         case .r16: return EVSFormatR16
         case .rg16: return EVSFormatRG16
         case .rg32Float: return EVSFormatRG32Float
+        case .rgb10a2: return EVSFormatRGB10A2
         }
     }
 
     public var bytesPerPixel: Int {
         switch self {
-        case .rgba8, .bgra8, .rg16: return 4
+        case .rgba8, .bgra8, .rg16, .rgb10a2: return 4
         case .rgba16, .rgba16Float, .rg32Float: return 8
         case .rgba32Float: return 16
         case .r16: return 2

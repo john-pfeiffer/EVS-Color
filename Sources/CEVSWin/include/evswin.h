@@ -27,7 +27,9 @@ typedef enum {
     EVSFormatRG16 = 4,
     EVSFormatBGRA8 = 5,
     EVSFormatRG32Float = 6,
-    EVSFormatRGBA16 = 7
+    EVSFormatRGBA16 = 7,
+    // Ten bits each for red, green and blue in four bytes.
+    EVSFormatRGB10A2 = 8
 } EVSFormat;
 
 // A device on the graphics hardware, or with `software` on Windows' own software
@@ -248,6 +250,35 @@ int evs_dialog_save(EVSWindow *window, const uint16_t *title, const uint16_t *na
 int evs_dialog_message(EVSWindow *window, const uint16_t *title, const uint16_t *text, int warning, int buttons);
 // Shows a file in its folder.
 void evs_shell_reveal(const uint16_t *path);
+
+// MARK: Sound
+
+// The PC's sound output, for a clip's sound. Everything about one output happens on
+// one thread, the one that opened it.
+typedef struct EVSAudioOut EVSAudioOut;
+
+// Opens the output the person has chosen in Windows, for 32-bit float samples with the
+// channels side by side at `rate` and `channels`; Windows brings them into the form of
+// the device. NULL when the PC has no sound output or it cannot be used.
+EVSAudioOut *evs_audio_open(int rate, int channels, char *message, int messageSize);
+void evs_audio_close(EVSAudioOut *audio);
+// How many frames can be written now without waiting.
+int evs_audio_room(EVSAudioOut *audio);
+// Hands over `frames` frames; returns how many were taken.
+int evs_audio_write(EVSAudioOut *audio, const float *samples, int frames);
+// Starts playing what was written. 1 when it worked.
+int evs_audio_start(EVSAudioOut *audio);
+// Stops, and lets go of what was written and not yet played.
+void evs_audio_stop(EVSAudioOut *audio);
+// Seconds of sound that have come out of the device since the last start: the clock a
+// picture goes by. Negative when the device has gone.
+double evs_audio_played(EVSAudioOut *audio);
+
+// While `on`, waits on this PC are measured to the millisecond, which showing frames at
+// their moment needs. Calls with 1 and with 0 come in pairs.
+void evs_timer_fine(int on);
+// Seconds on a clock that never jumps.
+double evs_clock_seconds(void);
 
 int evs_clipboard_set(EVSWindow *window, const uint16_t *text);
 // How many UTF-16 units were read, without the zero at the end.

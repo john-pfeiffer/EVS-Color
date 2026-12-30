@@ -303,6 +303,12 @@ public struct RawThumbnail {
     public var height: Int
     /// Red, green, blue and alpha (255), a byte each, row by row from the top.
     public var pixels: [UInt8]
+
+    public init(width: Int, height: Int, pixels: [UInt8]) {
+        self.width = width
+        self.height = height
+        self.pixels = pixels
+    }
 }
 
 extension NikonFile {

@@ -109,6 +109,12 @@ void evs_writer_describe(EVSMovieWriter *writer, char *text, int size);
 // The next frame: R′G′B′A, 16 bits each, `stride` bytes a row, for display (Rec.709).
 // 1 when it worked.
 int evs_writer_video(EVSMovieWriter *writer, const uint16_t *pixels, int stride);
+// How many bits a sample the encoder takes: 8 or 10.
+int evs_writer_bit_depth(EVSMovieWriter *writer);
+// The next frame as the reader gives frames: luma, and Cb and Cr side by side at half
+// the size each way, as 16-bit samples with the value in the top bits, of as many bits
+// as the encoder takes (BT.709, limited range). Strides in bytes. 1 when it worked.
+int evs_writer_planes(EVSMovieWriter *writer, const uint16_t *luma, int lumaStride, const uint16_t *chroma, int chromaStride);
 // More sound, as for reading. 1 when it worked.
 int evs_writer_audio(EVSMovieWriter *writer, const float *samples, int frames);
 // Finishes the file. 1 when it is whole; otherwise the reason in `message`.

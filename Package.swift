@@ -73,6 +73,7 @@ targets += [
         .linkedLibrary("oleaut32", .when(platforms: [.windows])),
         .linkedLibrary("user32", .when(platforms: [.windows])),
         .linkedLibrary("gdi32", .when(platforms: [.windows])),
+        .linkedLibrary("winmm", .when(platforms: [.windows])),
         .linkedLibrary("d2d1", .when(platforms: [.windows])),
         .linkedLibrary("dwrite", .when(platforms: [.windows])),
         .linkedLibrary("dwmapi", .when(platforms: [.windows])),

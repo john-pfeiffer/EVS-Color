@@ -140,6 +140,94 @@ final class MovieTests: XCTestCase {
         XCTAssertEqual(part.samples.count, 9600)
     }
 
+    /// All the sound there is from a moment on, and nothing but silence after it.
+    private func play(from clipTime: Double, ramp: SpeedRamp?, seconds: Double) throws -> [Float] {
+        let audio = PlayedAudio(movie: try Movie(url: cameraClip), from: clipTime, ramp: ramp, rate: 48000, channels: 2)
+        var all: [Float] = []
+        while all.count < Int(seconds * 48000) * 2 {
+            all += audio.read(frames: 1000)
+        }
+        return all
+    }
+
+    func testSoundPlaysOnAsSilenceAfterItsEnd() throws {
+        let all = try play(from: 0.25, ramp: nil, seconds: 0.5)
+        let heard = tone(Array(all.prefix(Int(0.2 * 48000) * 2)), channels: 2)
+        XCTAssertEqual(Double(heard.crossings) / 0.2, 880, accuracy: 40)
+        XCTAssertGreaterThan(heard.level, 0.03)
+        // The clip has a quarter of a second left; with a little room for how its
+        // sound is packed, the rest is silence.
+        XCTAssertEqual(tone(Array(all.suffix(Int(0.2 * 48000) * 2)), channels: 2).level, 0, accuracy: 1e-6)
+    }
+
+    func testSoundSlowsDownWithTheClip() throws {
+        var speed = SpeedSettings()
+        speed.enabled = true
+        speed.start = 0
+        speed.end = 0.5
+        speed.stops = -1
+        // Half speed from the first moment to the last.
+        speed.shape = .custom
+        speed.rampIn = 0
+        speed.rampOut = 0
+        let ramp = try XCTUnwrap(SpeedRamp(speed, duration: 0.5))
+        XCTAssertEqual(ramp.playedDuration, 1, accuracy: 0.01)
+        let all = try play(from: 0, ramp: ramp, seconds: 1.2)
+        // An octave lower, for twice as long.
+        let middle = Array(all[(Int(0.2 * 48000) * 2)..<(Int(0.8 * 48000) * 2)])
+        let heard = tone(middle, channels: 2)
+        XCTAssertEqual(Double(heard.crossings) / 0.6, 440, accuracy: 20)
+        XCTAssertGreaterThan(heard.level, 0.03)
+        XCTAssertEqual(tone(Array(all.suffix(Int(0.1 * 48000) * 2)), channels: 2).level, 0, accuracy: 1e-6)
+
+        // And from the middle of the clip on there is half of that left.
+        let rest = try play(from: 0.25, ramp: ramp, seconds: 0.8)
+        XCTAssertGreaterThan(tone(Array(rest[(Int(0.1 * 48000) * 2)..<(Int(0.4 * 48000) * 2)]), channels: 2).level, 0.03)
+        XCTAssertEqual(tone(Array(rest.suffix(Int(0.2 * 48000) * 2)), channels: 2).level, 0, accuracy: 1e-6)
+    }
+
+    func testSoundSpeedsUpWithTheClip() throws {
+        var speed = SpeedSettings()
+        speed.enabled = true
+        speed.start = 0
+        speed.end = 0.5
+        speed.stops = 1
+        speed.shape = .custom
+        speed.rampIn = 0
+        speed.rampOut = 0
+        let ramp = try XCTUnwrap(SpeedRamp(speed, duration: 0.5))
+        let all = try play(from: 0, ramp: ramp, seconds: 0.4)
+        let heard = tone(Array(all[(Int(0.05 * 48000) * 2)..<(Int(0.2 * 48000) * 2)]), channels: 2)
+        XCTAssertEqual(Double(heard.crossings) / 0.15, 1760, accuracy: 60)
+    }
+
+    func testASmallPictureOfAFrame() throws {
+        let movie = try Movie(url: cameraClip)
+        let frame = try XCTUnwrap(movie.nextFrame())
+        let small = frame.small(maxSide: 96, info: movie.info)
+        XCTAssertEqual(small.width, 96)
+        XCTAssertEqual(small.height, 54)
+        func pixel(_ x: Double, _ y: Double) -> (Double, Double, Double) {
+            let at = (Int(y * Double(small.height)) * small.width + Int(x * Double(small.width))) * 4
+            return (Double(small.pixels[at]), Double(small.pixels[at + 1]), Double(small.pixels[at + 2]))
+        }
+        for corner in MovieTests.corners {
+            let got = pixel(corner.x, corner.y)
+            XCTAssertEqual(got.0, corner.rgb.0, accuracy: 3)
+            XCTAssertEqual(got.1, corner.rgb.1, accuracy: 3)
+            XCTAssertEqual(got.2, corner.rgb.2, accuracy: 3)
+        }
+        // Turned a quarter to the right, what was at the top left is at the top right.
+        var turned = movie.info
+        turned.quarterTurns = 1
+        let upright = frame.small(maxSide: 96, info: turned)
+        XCTAssertEqual(upright.width, 54)
+        XCTAssertEqual(upright.height, 96)
+        let at = (Int(0.25 * 96) * 54 + Int(0.75 * 54)) * 4
+        XCTAssertEqual(Double(upright.pixels[at]), MovieTests.corners[0].rgb.0, accuracy: 3)
+        XCTAssertEqual(Double(upright.pixels[at + 2]), MovieTests.corners[0].rgb.2, accuracy: 3)
+    }
+
     /// Frames as the app hands them to the writer: R′G′B′A, 16 bits each.
     private func picture(frame index: Int, width: Int, height: Int) -> [UInt16] {
         var pixels = [UInt16](repeating: 65535, count: width * height * 4)
@@ -157,7 +245,32 @@ final class MovieTests: XCTestCase {
         return pixels
     }
 
-    private func write(_ codec: MovieWriter.Codec, to url: URL, frames: Int = 12) throws -> String {
+    /// The same frames as the app hands them over for a movie: luma, and Cb and Cr
+    /// side by side at half the size, with the value in the top bits of 16.
+    private func planes(frame index: Int, width: Int, height: Int, rows: [Vec4]) -> (luma: [UInt16], chroma: [UInt16]) {
+        let rgba = picture(frame: index, width: width, height: height)
+        func sample(_ row: Vec4, _ x: Int, _ y: Int) -> UInt16 {
+            let at = (y * width + x) * 4
+            let value = row.x * Float(rgba[at]) / 65535 + row.y * Float(rgba[at + 1]) / 65535 + row.z * Float(rgba[at + 2]) / 65535 + row.w
+            return UInt16((min(max(value, 0), 1) * 65535).rounded())
+        }
+        var luma = [UInt16](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                luma[y * width + x] = sample(rows[0], x, y)
+            }
+        }
+        var chroma = [UInt16](repeating: 0, count: (width / 2) * (height / 2) * 2)
+        for y in 0..<height / 2 {
+            for x in 0..<width / 2 {
+                chroma[(y * (width / 2) + x) * 2] = sample(rows[1], x * 2, y * 2)
+                chroma[(y * (width / 2) + x) * 2 + 1] = sample(rows[2], x * 2, y * 2)
+            }
+        }
+        return (luma, chroma)
+    }
+
+    private func write(_ codec: MovieWriter.Codec, to url: URL, frames: Int = 12, asPlanes: Bool = false) throws -> String {
         let width = 256, height = 144
         try? FileManager.default.removeItem(at: url)
         let writer = try MovieWriter(url: url, codec: codec, width: width, height: height, rateNumerator: 24, rateDenominator: 1,
@@ -166,8 +279,17 @@ final class MovieTests: XCTestCase {
         var phase = 0.0
         for index in 0..<frames {
             // The grey starts over after twelve frames.
-            let pixels = picture(frame: index % 12, width: width, height: height)
-            try pixels.withUnsafeBufferPointer { try writer.write(pixels: $0.baseAddress!, stride: width * 8) }
+            if asPlanes {
+                let made = planes(frame: index % 12, width: width, height: height, rows: writer.rows)
+                try made.luma.withUnsafeBufferPointer { luma in
+                    try made.chroma.withUnsafeBufferPointer { chroma in
+                        try writer.write(luma: luma.baseAddress!, lumaStride: width * 2, chroma: chroma.baseAddress!, chromaStride: width * 2)
+                    }
+                }
+            } else {
+                let pixels = picture(frame: index % 12, width: width, height: height)
+                try pixels.withUnsafeBufferPointer { try writer.write(pixels: $0.baseAddress!, stride: width * 8) }
+            }
             // The sound of one frame: a tone of 440 a second.
             var sound = [Float](repeating: 0, count: 2000 * 2)
             for moment in 0..<2000 {
@@ -219,6 +341,26 @@ final class MovieTests: XCTestCase {
         XCTAssertEqual(heard.level, 0.25 / 2.0.squareRoot(), accuracy: 0.03)
     }
 
+    /// The way the app writes: the frame comes as the two planes its shaders made.
+    func testAMovieIsWrittenFromPlanes() throws {
+        let url = scratch("planes.mov")
+        defer { try? FileManager.default.removeItem(at: url) }
+        _ = try write(.proRes422HQ, to: url, asPlanes: true)
+        let movie = try Movie(url: url)
+        XCTAssertEqual(movie.info.bitDepth, 10)
+        var count = 0
+        while let frame = try movie.nextFrame() {
+            assertLooksLikeFrame(count, frame, movie.info, within: 2)
+            // Where two colours meet one above the other, the chroma of the row above
+            // must not have run into the row below by more than the rows between them.
+            let above = colour(frame, movie.info, x: 0.25, y: 0.40), below = colour(frame, movie.info, x: 0.25, y: 0.60)
+            XCTAssertEqual(above.0, MovieTests.corners[0].rgb.0, accuracy: 2)
+            XCTAssertEqual(below.2, MovieTests.corners[2].rgb.2, accuracy: 2)
+            count += 1
+        }
+        XCTAssertEqual(count, 12)
+    }
+
     /// H.264 and 10-bit HEVC are written by encoders that not every machine has. Where
     /// there is one, what it writes has to come back; which there are is noted.
     func testTheEncodersThisMachineHas() throws {
@@ -230,7 +372,7 @@ final class MovieTests: XCTestCase {
             }
             let url = scratch("\(name).\(ending)")
             defer { try? FileManager.default.removeItem(at: url) }
-            let encoder = try write(codec, to: url, frames: 24)
+            let encoder = try write(codec, to: url, frames: 24, asPlanes: true)
             notes.append("\(name): \(encoder)")
             let movie = try Movie(url: url)
             XCTAssertEqual(movie.info.codec, name)

@@ -114,17 +114,7 @@ enum MediaProbe {
     /// Cameras that write no make or model into their video files can still be told
     /// apart by how they name them.
     static func cameraFromFileName(_ name: String) -> String? {
-        let upper = name.uppercased()
-        func digits(after prefix: String) -> Bool {
-            guard upper.hasPrefix(prefix) else { return false }
-            let rest = upper.dropFirst(prefix.count)
-            return rest.count >= 4 && rest.allSatisfy { $0.isNumber }
-        }
-        for prefix in ["GX", "GH", "GOPR", "GP", "GL", "GS"] where digits(after: prefix) {
-            return "GoPro"
-        }
-        if digits(after: "DSCF") { return "FUJIFILM" }
-        return nil
+        CameraName.fromFileName(name)
     }
 
     static func thumbnail(of url: URL, kind: MediaKind) async -> NSImage? {

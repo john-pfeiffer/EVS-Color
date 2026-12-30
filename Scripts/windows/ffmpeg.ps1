@@ -44,7 +44,8 @@ if (-not (Test-Path $terms) -or -not (Select-String -Path $terms -Pattern 'GNU L
     throw "FFmpeg was not built under the LGPL (see $terms)"
 }
 
-$listed = (& $exe list ffmpeg | Select-Object -First 1) -replace '\s+', ' '
+# The library itself, not the tools that were built along with it.
+$listed = (& $exe list ffmpeg | Where-Object { $_ -match '^ffmpeg(\[[^\]]*\])?:' } | Select-Object -First 1) -replace '\s+', ' '
 $cardsNote = if ($withCards) { "with the graphics cards' encoders" } else { "without the graphics cards' encoders" }
 if ($env:GITHUB_ENV) {
     "EVS_FFMPEG=$installed" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append

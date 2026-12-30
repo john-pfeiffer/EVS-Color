@@ -38,6 +38,7 @@ static DXGI_FORMAT dxgiFormat(EVSFormat format, int *pixelBytes) {
     case EVSFormatBGRA8: *pixelBytes = 4; return DXGI_FORMAT_B8G8R8A8_UNORM;
     case EVSFormatRG32Float: *pixelBytes = 8; return DXGI_FORMAT_R32G32_FLOAT;
     case EVSFormatRGBA16: *pixelBytes = 8; return DXGI_FORMAT_R16G16B16A16_UNORM;
+    case EVSFormatRGB10A2: *pixelBytes = 4; return DXGI_FORMAT_R10G10B10A2_UNORM;
     }
     *pixelBytes = 0;
     return DXGI_FORMAT_UNKNOWN;
