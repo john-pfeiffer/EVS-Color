@@ -947,10 +947,14 @@ final class App {
                                      selected: qualities.firstIndex(of: model.videoExport.quality) ?? 0, field("Quality"), enabled: !isProRes) {
             model.videoExport.quality = qualities[chosen]
         }
-        let note = isProRes ? "ProRes is always written as a .mov at its own fixed quality. Files are large."
-            : !model.canWrite(.hevc10) ? "Written upright in Rec.709, with its sound. 10-bit HEVC takes a graphics card that encodes it, which this PC lacks."
-            : "The picture is written upright in Rec.709, with its sound."
-        window.text(note, in: Box(x: inner.x, y: y, w: inner.w, h: 34), size: 11, weight: Theme.regular, Theme.textQuiet)
+        // Two short lines: a line of text is not broken here.
+        let note = isProRes ? ["ProRes is always a .mov, at its own fixed quality.", "The files are large."]
+            : !model.canWrite(.hevc10) ? ["Written upright in Rec.709, with its sound.", "10-bit HEVC takes a graphics card that encodes it."]
+            : ["Written upright in Rec.709, with its sound."]
+        for line in note {
+            window.text(line, in: Box(x: inner.x, y: y, w: inner.w, h: 16), size: 11, weight: Theme.regular, Theme.textQuiet)
+            y += 16
+        }
     }
 
     private func drawPanel(size: (width: Float, height: Float, scale: Float)) {

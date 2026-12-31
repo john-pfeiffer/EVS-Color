@@ -1083,8 +1083,14 @@ final class Model {
 
     /// A name to offer for the exported picture or movie.
     var exportName: String {
-        (selectedItem?.url.deletingPathExtension().lastPathComponent ?? "picture") + " graded."
-            + (selectedIsVideo ? videoExport.effectiveContainer.fileExtension : photoFormat.fileExtension)
+        var ending = photoFormat.fileExtension
+        if selectedIsVideo {
+            // Of the codec that is written, which is another where this PC lacks the one chosen.
+            var options = videoExport
+            options.codec = exportCodec
+            ending = options.effectiveContainer.fileExtension
+        }
+        return (selectedItem?.url.deletingPathExtension().lastPathComponent ?? "picture") + " graded." + ending
     }
 
     var canExport: Bool {

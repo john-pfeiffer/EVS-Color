@@ -790,10 +790,10 @@ void evs_window_set_icon(EVSWindow *window, const uint16_t *path) {
     }
     // The small one is for the title bar; the taskbar and Alt+Tab take the large one
     // and bring it to their size, so it has pixels to spare.
-    int small = GetSystemMetrics(SM_CXSMICON);
-    int large = GetSystemMetrics(SM_CXICON) * 2;
-    HICON forTitle = iconFrom(path, small > 0 ? small : 16);
-    HICON forTaskbar = iconFrom(path, large > 0 ? (large < 256 ? large : 256) : 64);
+    int titleSide = GetSystemMetrics(SM_CXSMICON);
+    int taskbarSide = GetSystemMetrics(SM_CXICON) * 2;
+    HICON forTitle = iconFrom(path, titleSide > 0 ? titleSide : 16);
+    HICON forTaskbar = iconFrom(path, taskbarSide > 0 ? (taskbarSide < 256 ? taskbarSide : 256) : 64);
     if (forTitle) {
         SendMessageW(window->hwnd, WM_SETICON, ICON_SMALL, (LPARAM)forTitle);
     }
