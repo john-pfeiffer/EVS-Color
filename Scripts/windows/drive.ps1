@@ -179,7 +179,33 @@ function Saved-Grade([string]$file) {
 
 # --- Sample files, and the app ------------------------------------------------------
 
-& $App --samples $samples | Out-Null
+# Runs the app for one of its jobs that need no window, and waits for it to end. What
+# it says goes to the build's log; the app's own log for the window is left alone.
+function Run-Tool([string[]]$arguments, [int]$seconds = 180) {
+    $said = Join-Path $work 'tool-said.txt'
+    $complained = Join-Path $work 'tool-complained.txt'
+    $keptLog = $env:EVS_LOG
+    $keptMap = $env:EVS_UI_MAP
+    $env:EVS_LOG = $null
+    $env:EVS_UI_MAP = $null
+    try {
+        $quoted = $arguments | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }
+        $tool = Start-Process -FilePath $App -ArgumentList $quoted -PassThru -NoNewWindow `
+            -RedirectStandardOutput $said -RedirectStandardError $complained
+        $tool.Handle | Out-Null
+        $ended = $tool.WaitForExit($seconds * 1000)
+        if (-not $ended) { $tool.Kill() }
+        $code = if ($ended) { $tool.ExitCode } else { 'none: stopped after ' + $seconds + ' s' }
+        $errors = if (Test-Path $complained) { (Get-Content $complained) -join ' | ' } else { '' }
+        Write-Host "tool: $($arguments[0]) ended with $code $errors"
+        return ($ended -and $tool.ExitCode -eq 0)
+    } finally {
+        $env:EVS_LOG = $keptLog
+        $env:EVS_UI_MAP = $keptMap
+    }
+}
+
+Run-Tool @('--samples', $samples) | Out-Null
 $raw = Join-Path $samples 'sample-d300.nef'
 $photo = Join-Path $samples 'sample-photo.png'
 $clip = Join-Path $samples 'sample-clip.mov'
@@ -193,8 +219,7 @@ Expect $hasVideo 'the app wrote its sample clip: this build has video'
 function Describe([string]$movie) {
     $into = Join-Path $work ('described-' + [IO.Path]::GetFileNameWithoutExtension($movie) + '.txt')
     Remove-Item $into -ErrorAction SilentlyContinue
-    & $App --describe $movie $into | Out-Null
-    Wait-Until { Test-Path $into } "the description of $([IO.Path]::GetFileName($movie))" 120 | Out-Null
+    Run-Tool @('--describe', $movie, $into) | Out-Null
     $found = @{}
     if (Test-Path $into) {
         foreach ($line in Get-Content $into) {
@@ -208,10 +233,9 @@ function Describe([string]$movie) {
 if ($hasVideo) {
     # Playing without a window first: what the player does, in numbers.
     $played = Join-Path $work 'played.txt'
-    & $App --play $clip $played | Out-Null
-    Wait-Until { Test-Path $played } 'the player to play the sample clip' 120 | Out-Null
+    $ran = Run-Tool @('--play', $clip, $played)
     $report = if (Test-Path $played) { (Get-Content $played) -join '; ' } else { 'nothing' }
-    Expect ($report -match 'played \d+ frames' -and $report -notmatch 'problem' -and $report -match 'played to the end True') `
+    Expect ($ran -and $report -match 'played \d+ frames' -and $report -notmatch 'problem' -and $report -match 'played to the end True' -and $report -match 'closed') `
         "the player plays the sample clip without a window ($report)"
     Note 'Windows player' $report
 }
@@ -434,20 +458,24 @@ try {
         [System.Windows.Forms.SendKeys]::SendWait($movie)
         Start-Sleep -Milliseconds 500
         Key $VK.Enter
-        Start-Sleep -Milliseconds 800
+        # The app says in its log how an export ended, or why it did not start.
+        $ended = { (Test-Path $log) -and [bool](Get-Content $log | Where-Object { $_ -like 'export: exported-clip*' -or $_ -like 'export failed*' -or $_ -like 'export cancelled*' -or $_ -like 'problem:*' }) }
+        Wait-Until { (Read-Map).State['panel'] -eq 'exporting' -or (& $ended) } 'the export to start' 30 | Out-Null
+        $state = (Read-Map).State
         Shot 'clip-exporting'
-        Wait-Until { (Read-Map).State['panel'] -ne 'exporting' -and @(Get-ChildItem "$movie.*" -ErrorAction SilentlyContinue).Count -gt 0 } `
-            'the movie to be written' 300 | Out-Null
+        Wait-Until $ended 'the movie to be written' 300 | Out-Null
         Settle
+        $said = if (Test-Path $log) { (Get-Content $log | Where-Object { $_ -like 'export: exported-clip*' -or $_ -like 'export failed*' -or $_ -like 'export cancelled*' -or $_ -like 'problem:*' } | Select-Object -Last 1) } else { '' }
         $written = @(Get-ChildItem "$movie.*" -ErrorAction SilentlyContinue) | Select-Object -First 1
-        Expect ($null -ne $written) "the export through the interface wrote a movie (the app says: $((Read-Map).State['toast']))"
-        if ($null -ne $written) {
+        Expect ($null -ne $written -and $written.Length -gt 10000 -and $said -like 'export: exported-clip*') `
+            "the export through the interface wrote a movie (the app says: $said; while it wrote, the window showed: $($state['panel']) $($state['progress']))"
+        if ($null -ne $written -and $written.Length -gt 0) {
             $made = Describe $written.FullName
             # Half speed over a quarter of the clip: the movie is longer than the clip.
             Expect ($made['size'] -eq '640x360' -and [int]$made['frames'] -gt 100 -and [double]$made['seconds'] -gt 4.2) `
                 "the movie is $($made['size']), $($made['frames']) frames, $($made['seconds']) s: longer than the clip, which slows down in it"
             Expect ([math]::Abs([double]$made['sound'] - [double]$made['seconds']) -lt 0.2) "its sound is as long as its picture ($($made['sound']) s)"
-            Note 'Windows app: a clip exported through the interface' "$($written.Name), $($written.Length) bytes: $($made['size']), $($made['frames']) frames, $($made['seconds']) s, $($made['codec']) $($made['bits']) bit, sound $($made['sound']) s; $(Get-Content $log | Where-Object { $_ -like 'export:*mov*' -or $_ -like 'export:*mp4*' } | Select-Object -Last 1)"
+            Note 'Windows app: a clip exported through the interface' "$($written.Name), $($written.Length) bytes: $($made['size']), $($made['frames']) frames, $($made['seconds']) s, $($made['codec']) $($made['bits']) bit, sound $($made['sound']) s; $said"
         }
         Shot 'clip-exported'
         Click 'tab.Grade'

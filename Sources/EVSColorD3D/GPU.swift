@@ -2,7 +2,9 @@ import CEVSWin
 import EVSColorCore
 import Foundation
 
-public enum RendererError: Error, LocalizedError {
+public enum RendererError: Error, LocalizedError, CustomStringConvertible {
+    public var description: String { errorDescription ?? "the graphics failed" }
+
     case noDevice(String)
     case shaderCompilation(String)
     case resource(String)

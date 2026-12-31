@@ -109,11 +109,15 @@ func describe(_ url: URL) throws -> String {
 
 /// Plays a movie without a window, the way the window would: plays, pauses, steps,
 /// jumps, reads earlier frames and changes speed, and says what frames came of it.
-func playCheck(_ url: URL) throws -> String {
+func playCheck(_ url: URL, into report: URL) throws -> String {
     let woken = DispatchSemaphore(value: 0)
     let player = try Player(url: url) { woken.signal() }
-    defer { player.close() }
-    var lines: [String] = []
+    // Each line is written as it comes, so that a check that stops halfway says where.
+    var lines: [String] = [] {
+        didSet {
+            try? Data((lines.joined(separator: "\n") + "\n").utf8).write(to: report)
+        }
+    }
     var shown: [Double] = [], earlier: [Double] = []
     /// Takes frames as they come, until `done` says so or the time is up.
     func pump(_ seconds: Double, until done: () -> Bool = { false }) {
@@ -215,7 +219,28 @@ func playCheck(_ url: URL) throws -> String {
     player.play()
     pump(3) { !player.isPlaying }
     lines.append("played to the end \(!player.isPlaying), at \(text(player.time)), last frame \(text(shown.last ?? -1))")
+    player.close()
+    lines.append("closed")
     return lines.joined(separator: "\n") + "\n"
+}
+
+/// Does one of the jobs that need no window, and ends the program. What went wrong
+/// goes where the result would have gone, for whoever waits for it.
+func finish(_ report: URL?, _ work: () throws -> String) -> Never {
+    do {
+        let text = try work()
+        if let report {
+            try Data(text.utf8).write(to: report)
+        }
+        print(text)
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("EVS Color: \(error)\n".utf8))
+        if let report {
+            try? Data("problem \(error)\n".utf8).write(to: report)
+        }
+        exit(1)
+    }
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -226,26 +251,24 @@ do {
         guard flag + 1 < arguments.count else {
             throw RendererError.resource("a folder after --samples")
         }
-        try writeSamples(to: URL(fileURLWithPath: arguments[flag + 1]))
-        exit(0)
+        let folder = URL(fileURLWithPath: arguments[flag + 1])
+        finish(nil) {
+            try writeSamples(to: folder)
+            return ""
+        }
     }
     if let flag = arguments.firstIndex(of: "--play") {
         guard flag + 2 < arguments.count else {
             throw RendererError.resource("a movie and a file after --play")
         }
-        let text = try playCheck(URL(fileURLWithPath: arguments[flag + 1]))
-        try Data(text.utf8).write(to: URL(fileURLWithPath: arguments[flag + 2]))
-        print(text)
-        exit(0)
+        let report = URL(fileURLWithPath: arguments[flag + 2])
+        finish(report) { try playCheck(URL(fileURLWithPath: arguments[flag + 1]), into: report) }
     }
     if let flag = arguments.firstIndex(of: "--describe") {
         guard flag + 2 < arguments.count else {
             throw RendererError.resource("a movie and a file after --describe")
         }
-        let text = try describe(URL(fileURLWithPath: arguments[flag + 1]))
-        try Data(text.utf8).write(to: URL(fileURLWithPath: arguments[flag + 2]))
-        print(text)
-        exit(0)
+        finish(URL(fileURLWithPath: arguments[flag + 2])) { try describe(URL(fileURLWithPath: arguments[flag + 1])) }
     }
     let device = try GPUDevice()
     let library = environment["EVS_LIBRARY"].map { Library(root: URL(fileURLWithPath: $0)) } ?? Library()
@@ -255,7 +278,7 @@ do {
     app.quiet = app.mapPath != nil || app.logPath != nil
     app.run(opening: arguments.filter { !$0.hasPrefix("--") }.map { URL(fileURLWithPath: $0) })
 } catch {
-    let text = "EVS Color could not start: \(error.localizedDescription)"
+    let text = "EVS Color could not start: \(error)"
     FileHandle.standardError.write(Data((text + "\n").utf8))
     if let path = environment["EVS_LOG"] {
         try? Data((text + "\n").utf8).write(to: URL(fileURLWithPath: path))

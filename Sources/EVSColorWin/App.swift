@@ -12,7 +12,7 @@ enum Command: Int {
     case zoomFit, zoomActual, zoomIn, zoomOut
     case showLUTFolder
     case focusMode
-    case playPause, previousFrame, nextFrame, speedStart, speedEnd
+    case playPause, previousFrame, nextFrame, goToStart, speedStart, speedEnd
 
     /// Presets in a menu are numbered from here on.
     static let presetBase = 1000
@@ -268,6 +268,8 @@ final class App {
             } else {
                 model.step(1)
             }
+        case 36 where panel == nil && isVideo && plain:
+            model.seek(to: 0)
         case 33 where panel == nil:
             model.step(-1)
         case 34 where panel == nil:
@@ -380,6 +382,7 @@ final class App {
                 .item((model.player?.isPlaying ?? false) ? "&Pause\tSpace" : "&Play\tSpace", Command.playPause.rawValue, disabled: !video),
                 .item("&Next Frame\tRight", Command.nextFrame.rawValue, disabled: !video),
                 .item("P&revious Frame\tLeft", Command.previousFrame.rawValue, disabled: !video),
+                .item("&Go to Start\tHome", Command.goToStart.rawValue, disabled: !video),
                 .separator,
                 .item("Speed Ramp &Starts Here\tI", Command.speedStart.rawValue, disabled: !video),
                 .item("Speed Ramp &Ends Here\tO", Command.speedEnd.rawValue, disabled: !video),
@@ -431,6 +434,7 @@ final class App {
         case .playPause: model.togglePlay()
         case .previousFrame: model.stepFrame(-1)
         case .nextFrame: model.stepFrame(1)
+        case .goToStart: model.seek(to: 0)
         case .speedStart: model.setSpeedMarker(.start)
         case .speedEnd: model.setSpeedMarker(.end)
         case .undo: model.undo()
@@ -489,8 +493,10 @@ final class App {
         guard let chosen = window.saveFile(title: "Export", name: model.exportName, kinds: kinds, kind: &kind) else { return }
         if kind < containers.count, options.codec != .proRes422HQ {
             model.videoExport.container = containers[kind]
+            options.container = containers[kind]
         }
-        let ending = model.videoExport.effectiveContainer.fileExtension
+        // Of the codec that is written, which is another where this PC lacks the one chosen.
+        let ending = options.effectiveContainer.fileExtension
         var destination = chosen
         if destination.pathExtension.lowercased() != ending {
             destination = destination.appendingPathExtension(ending)

@@ -220,6 +220,11 @@ What it does today:
 - Grades, presets and LUTs are kept under `AppData\Local\EVS Color` in your user
   folder.
 
+The shortcuts are those [of the Mac](#shortcuts) with Ctrl in the place of ⌘, and
+these differences: Ctrl+Y redoes, F11 is focus mode, Home goes to the start of a clip,
+Page Up and Page Down go to the previous and next file (as ← and → do while a photo
+is on show), and Esc stops an export that is running.
+
 Video is read and written with [FFmpeg](https://ffmpeg.org), whose libraries lie
 beside the program (the `av…` and `sw…` files). They are built without its GPL parts
 and are used under the LGPL, version 2.1 or later; the licences of FFmpeg and of what
@@ -244,6 +249,7 @@ What it does not do yet:
 - An exported clip's sound is written anew as AAC; on the Mac it is copied as it was.
 - Colour profiles embedded in photos are not read: a picture is taken as sRGB.
 - Export does not carry the camera's metadata over, and cannot write HEIC.
+- The controls are worked with the pointer: Tab does not move between them.
 
 It has only ever run on GitHub's Windows machines. Every push builds it there, runs
 the same pixel-by-pixel tests against the CPU reference as on the Mac, reads and

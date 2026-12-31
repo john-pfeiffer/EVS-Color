@@ -57,6 +57,8 @@ struct EVSWindow {
     bool tracking = false;
     bool timerQueued = false;
     bool wakeQueued = false;
+    /// Whether keys and the pointer are looked for before anything else, this turn.
+    bool inputFirst = true;
     bool busy = false;
     int layers = 0;
 
@@ -97,6 +99,12 @@ static D2D1_COLOR_F color(uint32_t rgba) {
 static void push(EVSWindow *window, const EVSEvent &event) {
     if (window->count == kEvents) {
         // Full: the oldest gives way, which is a pointer position nobody acted on.
+        int gone = window->events[window->first].kind;
+        if (gone == EVSEventWake) {
+            window->wakeQueued = false;
+        } else if (gone == EVSEventTimer) {
+            window->timerQueued = false;
+        }
         window->first = (window->first + 1) % kEvents;
         window->count--;
     }
@@ -770,7 +778,20 @@ int evs_window_next_event(EVSWindow *window, EVSEvent *event, int wait) {
             return 0;
         }
         MSG message;
-        if (wait) {
+        // Windows hands out what was posted before keys and the pointer. A clip whose
+        // frames come as fast as they can be drawn posts one wake after another, and
+        // would keep Space waiting until it ends. So keys and the pointer are looked
+        // for first, and after one of them anything else has its turn: neither waits
+        // for more than one of the other.
+        bool input = false;
+        if (window->inputFirst) {
+            input = PeekMessageW(&message, nullptr, WM_KEYFIRST, WM_MOUSELAST, PM_REMOVE)
+                || PeekMessageW(&message, nullptr, WM_NCMOUSEMOVE, WM_NCXBUTTONDBLCLK, PM_REMOVE);
+        }
+        window->inputFirst = !input;
+        if (input) {
+            // Taken above.
+        } else if (wait) {
             if (GetMessageW(&message, nullptr, 0, 0) <= 0) {
                 window->quit = true;
                 return 0;
@@ -1263,8 +1284,21 @@ int evs_dialog_save(EVSWindow *window, const uint16_t *title, const uint16_t *na
     int count = fileKinds(kinds, &copy, list, 8);
     if (count > 0) {
         dialog->SetFileTypes((UINT)count, list);
-        if (kind && *kind >= 0 && *kind < count) {
-            dialog->SetFileTypeIndex((UINT)*kind + 1);
+        int chosen = kind && *kind >= 0 && *kind < count ? *kind : 0;
+        dialog->SetFileTypeIndex((UINT)chosen + 1);
+        // With an ending to start from, the dialog gives a name typed without one the
+        // ending of the kind chosen, and so asks before it writes over a file of that name.
+        const wchar_t *pattern = list[chosen].pszSpec;
+        if (pattern && pattern[0] == L'*' && pattern[1] == L'.') {
+            wchar_t ending[16];
+            int length = 0;
+            for (const wchar_t *c = pattern + 2; *c && *c != L';' && length < 15; c++) {
+                ending[length++] = *c;
+            }
+            ending[length] = 0;
+            if (length > 0) {
+                dialog->SetDefaultExtension(ending);
+            }
         }
     }
     if (title) {

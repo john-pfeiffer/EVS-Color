@@ -101,6 +101,8 @@ EVSAudioOut *evs_audio_open(int rate, int channels, char *message, int messageSi
     }
     if (FAILED(result) || audio->clockFrequency == 0) {
         sayAudio(message, messageSize, step, result);
+        // Closing may be the end of COM on this thread: nothing of it may be held then.
+        enumerator.reset(nullptr);
         evs_audio_close(audio);
         return nullptr;
     }

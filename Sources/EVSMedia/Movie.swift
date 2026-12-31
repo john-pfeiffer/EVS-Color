@@ -21,8 +21,9 @@ private func place(of url: URL) -> String {
     url.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? url.path
 }
 
-public struct MediaError: Error, CustomStringConvertible {
+public struct MediaError: Error, CustomStringConvertible, LocalizedError {
     public var description: String
+    public var errorDescription: String? { description }
 
     public init(_ description: String) {
         self.description = description
@@ -214,7 +215,20 @@ public final class MovieWriter {
     /// own encoder and 10-bit HEVC by the graphics card's, which not every PC has;
     /// ProRes is written everywhere.
     public static func canWrite(_ codec: Codec, width: Int, height: Int) -> Bool {
-        evs_writer_available(codec.rawValue, Int32(width), Int32(height)) != 0
+        // Windows' own encoders do not start on a thread that has a window, whose COM is
+        // of another kind. So the question is asked on a thread of its own.
+        final class Answer: @unchecked Sendable {
+            var yes = false
+        }
+        let answer = Answer()
+        let done = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            answer.yes = evs_writer_available(codec.rawValue, Int32(width), Int32(height)) != 0
+            done.signal()
+        }
+        thread.start()
+        done.wait()
+        return answer.yes
     }
 
     public let url: URL
@@ -222,6 +236,9 @@ public final class MovieWriter {
     private var pointer: OpaquePointer?
 
     /// `bitRate` in bits a second, for H.264 and HEVC. `audio` nil for a silent movie.
+    ///
+    /// Windows' own encoders do not start on a thread that has a window: there a movie
+    /// is opened, written and finished on another thread, and on the same one.
     public init(url: URL, codec: Codec, width: Int, height: Int, rateNumerator: Int, rateDenominator: Int, bitRate: Int,
                 audio: (rate: Int, channels: Int)?) throws {
         var settings = EVSMovieWriterSettings()
@@ -235,6 +252,10 @@ public final class MovieWriter {
         settings.audioChannels = Int32(audio?.channels ?? 0)
         var message = [CChar](repeating: 0, count: 256)
         guard let opened = evs_writer_open(place(of: url), &settings, &message, Int32(message.count)) else {
+            // A file that was begun and came to nothing is not left behind.
+            if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber, size.intValue == 0 {
+                try? FileManager.default.removeItem(at: url)
+            }
             throw MediaError("\(url.lastPathComponent): \(String(cString: message))")
         }
         pointer = opened

@@ -143,21 +143,52 @@ final class VideoExportJob {
         try? FileManager.default.removeItem(at: destination)
         let sound: (rate: Int, channels: Int)? = info.hasAudio
             ? (info.audioRate > 0 ? info.audioRate : 48000, min(max(info.audioChannels, 1), 2)) : nil
-        writer = try MovieWriter(url: destination, codec: options.codec, width: width, height: height, rateNumerator: rate.0,
-                                 rateDenominator: rate.1,
-                                 bitRate: options.bitRate(width: width, height: height, frameRate: 1 / frameTime), audio: sound)
-        encoder = writer.encoder
-        rows = writer.rows
-        dither = writer.bitDepth >= 10 ? 1.0 / 1023.0 : 1.0 / 255.0
+        // Windows' own encoders do not start on the window's thread. The movie is
+        // opened, written and finished on the thread that encodes it; this one waits
+        // for it to be open, to know how the encoder wants its frames.
+        let start = Start()
+        let codec = options.codec, size = (width, height)
+        let bitRate = options.bitRate(width: width, height: height, frameRate: 1 / frameTime)
+        let encoding = Thread {
+            do {
+                start.writer = try MovieWriter(url: destination, codec: codec, width: size.0, height: size.1, rateNumerator: rate.0,
+                                               rateDenominator: rate.1, bitRate: bitRate, audio: sound)
+            } catch {
+                start.problem = error
+            }
+            start.opened.signal()
+            guard start.writer != nil else { return }
+            start.go.wait()
+            start.work?()
+            start.work = nil
+        }
+        encoding.name = "EVS Color export, writing"
+        encoding.stackSize = 4 << 20
+        encoding.start()
+        start.opened.wait()
+        guard let opened = start.writer else {
+            throw start.problem ?? MediaError("\(destination.lastPathComponent): the movie could not be started")
+        }
+        writer = opened
+        encoder = opened.encoder
+        rows = opened.rows
+        dither = opened.bitDepth >= 10 ? 1.0 / 1023.0 : 1.0 / 255.0
 
         let reader = Thread { [self] in read(movie) }
         reader.name = "EVS Color export, reading"
         reader.stackSize = 4 << 20
         reader.start()
-        let encoding = Thread { [self] in write(sound: sound) }
-        encoding.name = "EVS Color export, writing"
-        encoding.stackSize = 4 << 20
-        encoding.start()
+        start.work = { [self] in write(sound: sound) }
+        start.go.signal()
+    }
+
+    /// What the thread that encodes and the one that starts the job tell each other.
+    private final class Start: @unchecked Sendable {
+        var writer: MovieWriter?
+        var problem: Error?
+        var work: (() -> Void)?
+        let opened = DispatchSemaphore(value: 0)
+        let go = DispatchSemaphore(value: 0)
     }
 
     func cancel() {
