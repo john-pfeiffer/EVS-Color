@@ -241,9 +241,10 @@ only those it finds:
 
 What it does not do yet:
 
-- Clips are decoded by the processor, not the graphics card. Full HD plays smoothly on
-  any recent PC; 4K at 60 frames a second and the GoPro's 5.3K may drop frames while
-  playing. Export is not affected: it takes every frame.
+- Clips are decoded by the processor, not the graphics card, so large pictures (4K
+  at 60 frames a second, the GoPro's 5.3K) may drop frames while playing. How well
+  they play has not been measured on a real PC. Export is not affected: it takes
+  every frame.
 - Dragging the timeline of a long-GOP clip (most camera files) decodes from the last
   key frame to the frame under the pointer, so it follows more slowly than on the Mac.
 - An exported clip's sound is written anew as AAC; on the Mac it is copied as it was.
