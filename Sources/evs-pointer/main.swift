@@ -14,6 +14,7 @@ import Foundation
 //   evs-pointer up X Y              release
 //   evs-pointer drag X1 Y1 X2 Y2    down, dragto, up
 //   evs-pointer check               say whether this process may send input
+//   evs-pointer keys                say which of ⌘ ⇧ ⌥ ⌃ the system takes to be held
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 
@@ -40,11 +41,23 @@ func post(_ type: CGEventType, at position: CGPoint, clicks: Int64 = 1, button: 
         fail("evs-pointer: could not create an event")
     }
     event.setIntegerValueField(.mouseEventClickState, value: clicks)
-    if !flags.isEmpty {
-        event.flags = flags
-    }
+    // Always said, also when no key is held: left alone, an event takes the keys the
+    // system believes are down, and after a ⌘-click it can go on believing that, which
+    // made the next plain click a ⌘-click.
+    event.flags = flags
     event.post(tap: .cghidEventTap)
     usleep(12_000)
+}
+
+/// Presses or lets go of one of the keys that change a click, as a hand would, so the
+/// system's own record of what is held follows.
+func key(_ code: CGKeyCode, down: Bool, flags: CGEventFlags) {
+    guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else {
+        fail("evs-pointer: could not create an event")
+    }
+    event.flags = down ? flags : []
+    event.post(tap: .cghidEventTap)
+    usleep(30_000)
 }
 
 var current: CGPoint {
@@ -62,35 +75,58 @@ func glide(to target: CGPoint, type: CGEventType) {
     }
 }
 
-func click(at position: CGPoint, count: Int64, flags: CGEventFlags = []) {
+/// A key to hold through a click: what the events say, and the key to press for it.
+struct HeldKey {
+    var flags: CGEventFlags
+    var code: CGKeyCode
+}
+
+func click(at position: CGPoint, count: Int64, holding held: HeldKey? = nil) {
     glide(to: position, type: .mouseMoved)
+    if let held {
+        key(held.code, down: true, flags: held.flags)
+    }
     for index in 1...count {
-        post(.leftMouseDown, at: position, clicks: index, flags: flags)
-        post(.leftMouseUp, at: position, clicks: index, flags: flags)
+        post(.leftMouseDown, at: position, clicks: index, flags: held?.flags ?? [])
+        post(.leftMouseUp, at: position, clicks: index, flags: held?.flags ?? [])
+    }
+    if let held {
+        key(held.code, down: false, flags: held.flags)
     }
 }
 
 /// The key named after a position, if any.
-func heldKey(_ index: Int) -> CGEventFlags {
-    guard arguments.indices.contains(index) else { return [] }
+func heldKey(_ index: Int) -> HeldKey? {
+    guard arguments.indices.contains(index) else { return nil }
     switch arguments[index] {
-    case "command": return .maskCommand
-    case "shift": return .maskShift
+    case "command": return HeldKey(flags: .maskCommand, code: 55)
+    case "shift": return HeldKey(flags: .maskShift, code: 56)
     default: fail("evs-pointer: unknown key \(arguments[index])")
     }
 }
 
+/// The keys that change a click, by name; "none" when none is held.
+func names(of flags: CGEventFlags) -> String {
+    let held: [(CGEventFlags, String)] = [(.maskCommand, "command"), (.maskShift, "shift"), (.maskAlternate, "option"), (.maskControl, "control")]
+    let found = held.filter { flags.contains($0.0) }.map { $0.1 }
+    return found.isEmpty ? "none" : found.joined(separator: " ")
+}
+
 guard let command = arguments.first else {
-    fail("usage: evs-pointer move|click|doubleclick|rightclick|scroll|down|dragto|up|drag|check …")
+    fail("usage: evs-pointer move|click|doubleclick|rightclick|scroll|down|dragto|up|drag|check|keys …")
 }
 
 switch command {
 case "check":
     print("may send input: \(CGPreflightPostEventAccess())")
+case "keys":
+    // What the keyboard is taken to hold, and what this login session is: the two differ
+    // when a program, and not a hand, sent the last key.
+    print("keys held: \(names(of: CGEventSource.flagsState(.hidSystemState))); in this session: \(names(of: CGEventSource.flagsState(.combinedSessionState)))")
 case "move":
     glide(to: point(1), type: .mouseMoved)
 case "click":
-    click(at: point(1), count: 1, flags: heldKey(3))
+    click(at: point(1), count: 1, holding: heldKey(3))
 case "doubleclick":
     click(at: point(1), count: 2)
 case "rightclick":
@@ -107,6 +143,8 @@ case "scroll":
         guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: Int32(-part), wheel2: 0, wheel3: 0) else {
             fail("evs-pointer: could not create an event")
         }
+        // Without a key, as for a click: with ⇧ a page scrolls sideways.
+        event.flags = []
         event.post(tap: .cghidEventTap)
         usleep(12_000)
     }

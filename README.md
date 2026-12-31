@@ -408,7 +408,10 @@ The GitHub build also launches the packaged app on the sample media and drives i
 with real mouse and keyboard input: it drags a slider and a mask handle and checks
 the saved grade, walks the controls with Tab, goes in and out of focus mode, exports
 a video and a photo through the interface, and takes screenshots throughout. Those
-are in the run's `screenshots` artifact.
+are in the run's `screenshots` artifact. Most of what it finds is written out for a
+person to judge. The few checks with one right answer fail the build: an item of the
+Grade menu that is not there, and a grade pasted onto other files that is not the one
+expected. They are listed in `interface-checks.txt` in the same artifact.
 
 The app times every drag itself: how long the main thread is busy each time it
 wakes, how long a frame takes to prepare, and how long a change waits before it is

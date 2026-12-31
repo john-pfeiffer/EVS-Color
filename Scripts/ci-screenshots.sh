@@ -104,10 +104,38 @@ json.dump(grades, open(os.path.join(support, "grades.json"), "w"))
 PY
 }
 
-# Chooses an item of the Grade menu by its name.
+# The checks with one right answer, one to a line of this file: `ok` or `FAILED`, then
+# what was checked. The build's next step reads it, and is red on a FAILED line or on no
+# line at all. The rest of this script is pictures and notices for a person to judge.
+CHECKS="$OUT/interface-checks.txt"
+: > "$CHECKS"
+passed() {
+  echo "ok      $1" | tee -a "$CHECKS"
+}
+failed() {
+  echo "FAILED  $1" >> "$CHECKS"
+  echo "::error title=Interface check::$1"
+}
+# expect_equal <what> <what came out> <what should have>
+expect_equal() {
+  if [ "$2" = "$3" ]; then
+    passed "$1: $2"
+  else
+    failed "$1: got '$2', expected '$3'"
+  fi
+}
+
+# Chooses an item of the Grade menu by its name. An item that is not there fails the
+# build, and says what the menu holds instead and which keys the system takes to be held:
+# the names of the paste items follow the selection, and the selection follows the keys.
 grade_menu() {
-  osascript -e "tell application \"System Events\" to tell (first process whose name is \"EVSColor\") to click menu item \"$1\" of menu 1 of menu bar item \"Grade\" of menu bar 1" > /dev/null \
-    || echo "note: no menu item '$1'"
+  if osascript -e "tell application \"System Events\" to tell (first process whose name is \"EVSColor\") to click menu item \"$1\" of menu 1 of menu bar item \"Grade\" of menu bar 1" > /dev/null; then
+    passed "Grade menu: $1"
+  else
+    local items
+    items="$(osascript -e 'tell application "System Events" to tell (first process whose name is "EVSColor") to get name of every menu item of menu 1 of menu bar item "Grade" of menu bar 1' 2>&1)"
+    failed "no item '$1' in the Grade menu, which holds: $items; $("$POINTER" keys 2>&1)"
+  fi
   sleep "${2:-2}"
 }
 
@@ -827,7 +855,11 @@ PASTED_ALL="the clip: $(pasted MOVIE); the photo: $(pasted PHOTO)"
 seed long "$SOURCE_GRADE"
 launch -inspectorTab effects
 grade_menu "Copy Grade" 1
+# After the ⌘-click and the ⇧⌘V above: a key the system still took to be held would make
+# this plain click add the photo to the selection, and not show it by itself.
+echo "before the plain click: $("$POINTER" keys 2>&1)"
 pointer click 172 "$THUMB_Y"
+SELECTED_ALONE="$(session_now)"
 grade_menu "Paste Effects Only"
 capture c5-effects-only
 quit_app
@@ -842,6 +874,11 @@ capture c6-masks-onto-all
 quit_app
 PASTED_MASKS="$(pasted PHOTO)"
 echo "::notice title=Copy and paste between files::all onto two: $PASTED_ALL (expected exposure 0.7, orange 50, glow 60 and 1 mask on both, and the clip still with profile 1)%0Aeffects only: $PASTED_EFFECTS (expected exposure 0, orange 0, glow 60, 0 masks)%0Amasks only onto three: $PASTED_MASKS (expected exposure 0, orange 0, glow 0, 1 mask)"
+expect_equal "paste all onto two files" "$PASTED_ALL" \
+  "the clip: exposure 0.7, orange 50, glow 60, 1 masks, profile 1; the photo: exposure 0.7, orange 50, glow 60, 1 masks, profile 0"
+expect_equal "a plain click after a ⌘-click shows that file by itself" "$SELECTED_ALONE" "sample-photo.png selected, 3 files"
+expect_equal "paste effects only" "$PASTED_EFFECTS" "exposure 0, orange 0, glow 60, 0 masks, profile 0"
+expect_equal "paste masks only onto three files" "$PASTED_MASKS" "exposure 0, orange 0, glow 0, 1 masks, profile 0"
 
 # ---- Focus mode: full screen shows the picture alone, and the panels come in from the
 # right and bottom edges of the screen. In full screen the window starts at the screen's
@@ -993,4 +1030,6 @@ else
 fi
 echo "::notice title=From the app's log::${LAUNCHES:-no launch was timed}%0Awindow set up $(grep -c 'window chrome attached' "$OUT/window.log") times; macOS moved its buttons and the app put them back $(grep -c 'window buttons put back' "$OUT/window.log") times%0AReduce Motion: the runner came with it set to '$MOTION_DEFAULT'; the app saw it off $(grep -c 'reduce motion is off' "$OUT/window.log") times and on $(grep -c 'reduce motion is on' "$OUT/window.log") times"
 
+# Said last: without this line the checks above may not all have run.
+passed "the script ran to its end"
 ls -la "$OUT"
