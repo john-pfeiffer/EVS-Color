@@ -13,6 +13,9 @@ public enum InputProfile: Int, Codable, CaseIterable, Identifiable {
     case gpLog = 3
     /// GoPro "Flat" colour profile (Protune), the LogB curve with base 113.
     case goProFlat = 4
+    /// A Nikon D300 raw file, developed by the app: what the sensor recorded, in linear
+    /// light, with mid grey at 0.18.
+    case nikonRaw = 5
 
     public var id: Int { rawValue }
 
@@ -23,10 +26,16 @@ public enum InputProfile: Int, Codable, CaseIterable, Identifiable {
         case .fLog2: return "Fujifilm F-Log2"
         case .gpLog: return "GoPro GP-Log"
         case .goProFlat: return "GoPro Flat"
+        case .nikonRaw: return "Nikon D300 RAW"
         }
     }
 
-    public var isLog: Bool { self != .standard }
+    /// The camera's log curve has to be undone and replaced by a tone curve.
+    public var isLog: Bool { self != .standard && self != .nikonRaw }
+
+    /// The picture is what the scene looked like, not yet what a screen should show: it
+    /// needs a conversion before it is a normal picture.
+    public var isSceneReferred: Bool { self != .standard }
 
     /// Multiplier that brings the decoded signal to scene-linear with mid grey at 0.18.
     ///
@@ -35,7 +44,7 @@ public enum InputProfile: Int, Codable, CaseIterable, Identifiable {
     /// so that value is an estimate; the exposure slider absorbs any difference.
     public var sceneScale: Double {
         switch self {
-        case .standard, .fLog, .fLog2, .goProFlat: return 1.0
+        case .standard, .fLog, .fLog2, .goProFlat, .nikonRaw: return 1.0
         case .gpLog: return 2.0
         }
     }
@@ -95,6 +104,7 @@ public enum LogCurves {
         case .fLog2: return fujiDecode(v, fLog2)
         case .gpLog: return logBDecode(v, lnBase: ln400, base: 400)
         case .goProFlat: return logBDecode(v, lnBase: ln113, base: 113)
+        case .nikonRaw: return v
         }
     }
 
@@ -106,7 +116,32 @@ public enum LogCurves {
         case .fLog2: return fujiEncode(x, fLog2)
         case .gpLog: return logBEncode(x, lnBase: ln400, base: 400)
         case .goProFlat: return logBEncode(x, lnBase: ln113, base: 113)
+        case .nikonRaw: return x
         }
+    }
+
+    // A developed raw file is linear light, which a LUT cannot take as it is: nearly all
+    // of a picture would fall between its first two points. On the way into a conversion
+    // LUT it is therefore put through this curve: 16 stops, up to 15, to 0…1.
+
+    /// Chosen so that a full photosite (`RawDevelop.sceneWhite`) falls exactly on a
+    /// point of a 65-point LUT, the 53rd: white is then white, not nearly white.
+    public static let shaperGain: Float = 4374.63
+
+    public static func shaper(_ x: Float) -> Float {
+        log2f(max(x, 0) * shaperGain + 1) / 16
+    }
+
+    public static func shaperDecode(_ v: Float) -> Float {
+        (powf(2, v * 16) - 1) / shaperGain
+    }
+
+    public static func shaper(_ v: Vec3) -> Vec3 {
+        Vec3(shaper(v.x), shaper(v.y), shaper(v.z))
+    }
+
+    public static func shaperDecode(_ v: Vec3) -> Vec3 {
+        Vec3(shaperDecode(v.x), shaperDecode(v.y), shaperDecode(v.z))
     }
 
     public static func decode(_ v: Vec3, _ profile: InputProfile) -> Vec3 {

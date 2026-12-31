@@ -15,13 +15,24 @@ final class RendererTests: XCTestCase {
 
     /// Renders random colours through the shader and compares every pixel with the
     /// CPU reference pipeline.
+    ///
+    /// - Parameter range: what white is in the source. Above 1 for the light of a scene,
+    ///   as a developed raw file holds it.
     func checkParity(_ name: String, _ settings: GradeSettings, tech: CubeLUT? = nil, look: CubeLUT? = nil,
-                     tolerance: Float = 0.003, file: StaticString = #filePath, line: UInt = #line) throws {
+                     range: Float = 1, tolerance: Float = 0.003, file: StaticString = #filePath, line: UInt = #line) throws {
         let r = try makeRenderer()
         r.setTechLUT(tech)
         r.setLookLUT(look)
         let w = 48, h = 32
-        let pixels = randomPixels(width: w, height: h)
+        var pixels = randomPixels(width: w, height: h)
+        if range != 1 {
+            for i in 0..<(w * h) {
+                // More of the dark values, where most of a scene is.
+                for c in 0..<3 {
+                    pixels[i * 4 + c] = powf(pixels[i * 4 + c], 2.2) * range
+                }
+            }
+        }
         let texture = try r.makeSourceTexture(width: w, height: h, rgba: pixels)
         let source = FrameSource(pixels: .rgb(texture), storedWidth: w, storedHeight: h)
         var options = FrameOptions(settings: settings)
@@ -174,6 +185,55 @@ final class RendererTests: XCTestCase {
         g.input.profile = .gpLog
         g.input.gamut = .rec2020
         try checkParity("gp-log rec2020", g)
+    }
+
+    func testParityRawPictureControls() throws {
+        // A developed raw file is linear light, with white well above 1.
+        for control in [PictureControl.standard, .vivid, .landscape, .monochromeRed] {
+            var s = GradeSettings()
+            s.input.profile = .nikonRaw
+            s.input.pictureControl = control
+            let lut = try XCTUnwrap(s.input.rawConversion(chosen: nil))
+            try checkParity("raw \(control)", s, tech: lut, range: 2.6)
+            s.basic.exposure = -0.8
+            s.basic.temperature = 25
+            s.basic.contrast = 20
+            s.basic.saturation = 10
+            try checkParity("raw \(control), graded", s, tech: lut, range: 2.6)
+        }
+
+        // Until its LUT is there, the app's own curve stands in.
+        var plain = GradeSettings()
+        plain.input.profile = .nikonRaw
+        try checkParity("raw without its LUT", plain, range: 2.6)
+
+        // A conversion LUT that was chosen comes after the Picture Control.
+        let chosen = CubeLUT.generate(size: 17, title: "chosen") { c in
+            Vec3(powf(c.x, 0.8), c.y * 0.9 + c.z * 0.1, powf(c.z, 1.2))
+        }
+        var both = GradeSettings()
+        both.input.profile = .nikonRaw
+        both.input.pictureControl = .neutral
+        both.input.conversion = .lut
+        both.input.conversionLUT = "chosen"
+        let combined = try XCTUnwrap(both.input.rawConversion(chosen: chosen))
+        try checkParity("raw, Picture Control and a LUT", both, tech: combined, range: 2.6)
+    }
+
+    func testRawPictureControlOnTheGPUIsTheControlItself() throws {
+        // Not only the same as the reference: what the Picture Control gives for the
+        // light itself, to within what a 65-point table costs.
+        let r = try makeRenderer()
+        var s = GradeSettings()
+        s.input.profile = .nikonRaw
+        s.input.pictureControl = .standard
+        r.setTechLUT(s.input.rawConversion(chosen: nil))
+        let w = 16, h = 16
+        for (scene, name) in [(Vec3(repeating: 0.18), "mid grey"), (Vec3(repeating: 0.02), "shadow"),
+                              (Vec3(repeating: RawDevelop.sceneWhite), "white"), (Vec3(0.4, 0.2, 0.1), "orange")] {
+            let out = try render(r, solidPixels(width: w, height: h, scene), w, h) { $0.settings = s }
+            assertColor(pixel(out, w, 8, 8), PictureControl.standard.render(scene), accuracy: 0.006, name)
+        }
     }
 
     func testParityTechnicalLUT() throws {

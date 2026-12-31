@@ -1,14 +1,21 @@
-import EVSColorCore
 import Foundation
 
-/// Metal Shading Language source for every pass, compiled at start-up.
+/// Shader source for every pass, written in Metal Shading Language and compiled at
+/// start-up. On Windows the same source is turned into HLSL (`Shaders.hlsl`), so there
+/// is one set of shaders, not two.
 ///
-/// `evs_grade` is the GPU twin of `ReferencePipeline.grade` in EVSColorCore: same
-/// steps, same names, same constants. The uniform block is generated from
-/// `UniformSlot`, so the two sides cannot drift apart in layout.
-enum Shaders {
-    static var source: String {
-        header + GradeUniforms.metalStructSource + body + EffectShaders.helpers + StyleShaders.helpers + passes + EffectShaders.passes + StyleShaders.passes
+/// `evs_grade` is the GPU twin of `ReferencePipeline.grade`: same steps, same names,
+/// same constants. The uniform block is generated from `UniformSlot`, so the two sides
+/// cannot drift apart in layout.
+public enum Shaders {
+    /// The Metal source of all passes.
+    public static var source: String {
+        header + GradeUniforms.metalStructSource + functions
+    }
+
+    /// Everything after the uniform block, in the order it has to be declared.
+    static var functions: String {
+        body + EffectShaders.helpers + StyleShaders.helpers + passes + EffectShaders.passes + StyleShaders.passes
     }
 
     static let header = #"""
@@ -61,6 +68,9 @@ enum Shaders {
         if (profile == 4) {
             return (exp(v * 4.727387818712341) - 1.0) / 112.0;
         }
+        if (profile == 5) {
+            return v;
+        }
         return sign(v) * pow(abs(v), float3(2.2));
     }
 
@@ -76,6 +86,9 @@ enum Shaders {
         }
         if (profile == 4) {
             return log(max(x, 0.0) * 112.0 + 1.0) / 4.727387818712341;
+        }
+        if (profile == 5) {
+            return x;
         }
         return sign(x) * pow(abs(x), float3(1.0 / 2.2));
     }
@@ -314,6 +327,8 @@ enum Shaders {
             c = evs_filmic(lin, u.toneA);
         } else if (mode == 2) {
             c = evs_encode(lin, profile);
+        } else if (mode == 3) {
+            c = log2(max(lin, 0.0) * \#(LogCurves.shaperGain) + 1.0) / 16.0;
         } else {
             c = evs_encode(evs_rolloff(lin, u.inputA.z), 0);
         }
@@ -568,7 +583,7 @@ enum Shaders {
             if (start == 1) {
                 src = evs_prepared(prepared, lin, seen, u).rgb;
             } else {
-                float2 footprint;
+                float2 footprint = float2(0.0);
                 float2 at = evs_recorded(lensTable, seen, footprint, u);
                 src = evs_source(texA, texB, lin, at, footprint, u.lensA.x > 0.5 && u.frameA.y < 0.5, u);
             }

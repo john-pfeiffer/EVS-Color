@@ -38,12 +38,58 @@ public enum ConversionMode: String, Codable, CaseIterable, Identifiable {
     public var id: String { rawValue }
 }
 
+/// Nikon's Picture Controls: how the camera turns what the sensor recorded into a
+/// picture. A raw file only notes which one was chosen; the app applies it.
+///
+/// Standard, Neutral, Vivid and Monochrome are in every D300. Portrait and Landscape
+/// were Nikon's free additions for it.
+public enum PictureControl: String, Codable, CaseIterable, Identifiable {
+    case standard
+    case neutral
+    case vivid
+    case portrait
+    case landscape
+    case monochrome
+    /// Monochrome through a coloured filter, as on black-and-white film: each darkens
+    /// the sky more than the one before. Green is for skin.
+    case monochromeYellow
+    case monochromeOrange
+    case monochromeRed
+    case monochromeGreen
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .standard: return "Standard"
+        case .neutral: return "Neutral"
+        case .vivid: return "Vivid"
+        case .portrait: return "Portrait"
+        case .landscape: return "Landscape"
+        case .monochrome: return "Monochrome"
+        case .monochromeYellow: return "Monochrome, yellow filter"
+        case .monochromeOrange: return "Monochrome, orange filter"
+        case .monochromeRed: return "Monochrome, red filter"
+        case .monochromeGreen: return "Monochrome, green filter"
+        }
+    }
+
+    public var isMonochrome: Bool {
+        switch self {
+        case .standard, .neutral, .vivid, .portrait, .landscape: return false
+        case .monochrome, .monochromeYellow, .monochromeOrange, .monochromeRed, .monochromeGreen: return true
+        }
+    }
+}
+
 public struct InputSettings: Codable, Equatable {
     public var profile: InputProfile = .standard
     public var gamut: InputGamut = .auto
     public var conversion: ConversionMode = .builtIn
     /// Name of the conversion LUT in the LUT library.
     public var conversionLUT: String?
+    /// For a Nikon raw file: the look the built-in conversion gives it.
+    public var pictureControl: PictureControl = .standard
 
     public init() {}
 
@@ -54,6 +100,7 @@ public struct InputSettings: Codable, Equatable {
         gamut = c.value(.gamut, d.gamut)
         conversion = c.value(.conversion, d.conversion)
         conversionLUT = c.value(.conversionLUT, d.conversionLUT)
+        pictureControl = c.value(.pictureControl, d.pictureControl)
     }
 }
 
@@ -820,6 +867,17 @@ public struct GradeSettings: Codable, Equatable {
     /// The same grade with the input, lens and speed sections of another — used when
     /// pasting a look onto footage from another camera, where what describes the footage
     /// should stay put.
+    /// What "show original" shows for a file that is not yet a picture, a developed raw
+    /// file: the picture its Picture Control makes of it, and nothing of the grade. Nil
+    /// for every other file, whose original is the file as it is.
+    public var original: GradeSettings? {
+        guard input.profile == .nikonRaw else { return nil }
+        var g = GradeSettings()
+        g.input.profile = .nikonRaw
+        g.input.pictureControl = input.pictureControl
+        return g
+    }
+
     public func keepingInput(of other: GradeSettings) -> GradeSettings {
         var g = self
         g.input = other.input

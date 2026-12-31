@@ -1,11 +1,18 @@
 import EVSColorCore
 import Foundation
 
-// evs-ref: runs the CPU reference grade over a PPM image.
+// evs-ref: runs the CPU reference grade over a PPM image or a Nikon D300 raw file.
 //
 // A development tool for looking at what the colour pipeline does without a GPU:
 //   evs-ref in.ppm out.ppm [--settings grade.json] [--simulate fLog|fLog2|gpLog|goProFlat]
 //           [--look look.cube] [--tech tech.cube] [--exposure-offset stops]
+//   evs-ref in.nef out.ppm [--picture-control standard|neutral|vivid|...] [--settings ...]
+//   evs-ref --cubes folder     writes the Picture Controls as .cube looks
+//   evs-ref --sample-raw file.nef [--picture-control vivid]
+//                              writes a made-up scene as a Nikon D300 raw file
+//
+// A raw file is developed by the app's own decoder and opens with the Picture Control
+// the camera was set to, as it does in the app.
 //
 // --simulate treats the input as an ordinary sRGB picture and first re-encodes it the
 // way that camera profile would have recorded it, so log conversions can be judged
@@ -83,6 +90,9 @@ var lookPath: String?
 var techPath: String?
 var exposureOffset: Float = 0
 var dumpSimulated: String?
+var pictureControl: PictureControl?
+var cubesFolder: String?
+var sampleRaw: String?
 
 while !args.isEmpty {
     let a = args.removeFirst()
@@ -104,11 +114,32 @@ while !args.isEmpty {
     case "--tech": techPath = value()
     case "--exposure-offset": exposureOffset = Float(value()) ?? 0
     case "--dump-simulated": dumpSimulated = value()
+    case "--picture-control":
+        let name = value()
+        guard let control = PictureControl(rawValue: name) else {
+            fail("unknown Picture Control \(name); one of \(PictureControl.allCases.map(\.rawValue).joined(separator: ", "))")
+        }
+        pictureControl = control
+    case "--cubes": cubesFolder = value()
+    case "--sample-raw": sampleRaw = value()
     default: positional.append(a)
     }
 }
+if let folder = cubesFolder {
+    try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    for control in PictureControl.libraryLooks {
+        let path = folder + "/" + control.lutName + ".cube"
+        guard FileManager.default.createFile(atPath: path, contents: Data(control.cube().cubeFileText().utf8)) else { fail("cannot write \(path)") }
+    }
+    exit(0)
+}
+if let path = sampleRaw {
+    let file = SampleScene(width: 1500, height: 1000).nikonRaw(pictureControl: pictureControl ?? .standard)
+    guard FileManager.default.createFile(atPath: path, contents: file) else { fail("cannot write \(path)") }
+    exit(0)
+}
 guard positional.count == 2 else {
-    fail("usage: evs-ref in.ppm out.ppm [--settings grade.json] [--simulate profile] [--look f.cube] [--tech f.cube]")
+    fail("usage: evs-ref in.ppm|in.nef out.ppm [--settings grade.json] [--simulate profile] [--look f.cube] [--tech f.cube] [--picture-control name]")
 }
 
 var settings = GradeSettings()
@@ -130,14 +161,44 @@ func loadLUT(_ path: String?) -> CubeLUT? {
         fail("\(path): \(error.localizedDescription)")
     }
 }
-let look = loadLUT(lookPath), tech = loadLUT(techPath)
+let look = loadLUT(lookPath)
+var tech = loadLUT(techPath)
 if look != nil && settings.look.lut == nil { settings.look.lut = "cli" }
 if tech != nil {
     settings.input.conversion = .lut
     settings.input.conversionLUT = "cli"
 }
 
-var image = readPPM(positional[0])
+/// A Nikon raw file, developed, as the picture the grade starts from.
+func readRaw(_ path: String) -> Image {
+    guard let data = FileManager.default.contents(atPath: path) else { fail("cannot read \(path)") }
+    do {
+        let file = try NikonFile(data)
+        let picture = try file.develop()
+        if settingsPath == nil {
+            settings.input.profile = .nikonRaw
+            settings.input.pictureControl = file.settings.pictureControl ?? .standard
+        }
+        if let control = pictureControl {
+            settings.input.profile = .nikonRaw
+            settings.input.pictureControl = control
+        }
+        var pixels = [Vec3](repeating: Vec3(repeating: 0), count: picture.width * picture.height)
+        for y in 0..<picture.height {
+            for x in 0..<picture.width {
+                pixels[y * picture.width + x] = picture.pixel(x, y)
+            }
+        }
+        return Image(width: picture.width, height: picture.height, pixels: pixels)
+    } catch {
+        fail("\(path): \(error.localizedDescription)")
+    }
+}
+
+var image = NikonFile.hasRawExtension(positional[0]) ? readRaw(positional[0]) : readPPM(positional[0])
+if let conversion = settings.input.rawConversion(chosen: tech) {
+    tech = conversion
+}
 
 if let profile = simulate {
     // sRGB picture → the code values this camera profile would have recorded.

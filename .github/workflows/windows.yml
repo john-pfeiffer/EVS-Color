@@ -1,0 +1,170 @@
+name: Windows and Linux
+
+# The shared core, and the Windows app built on it. Apart from the Mac build, so a
+# change to the Windows app does not rebuild the Mac app, and the other way round a
+# running Mac build is not stopped by it.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The colour core (the grade, the raw decoder, the CPU reference of the pipeline) is
+  # plain Swift, and what the Windows app adds builds on Linux as well, without the part
+  # that talks to Windows.
+  linux:
+    runs-on: ubuntu-latest
+    container: swift:6.2-noble
+    timeout-minutes: 20
+    env:
+      # Video is read and written with FFmpeg's libraries: here the system's own.
+      EVS_FFMPEG: system
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: FFmpeg
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev
+
+      - name: Test
+        run: |
+          echo "::notice title=Toolchain linux::$(swift --version 2>&1 | head -n 1)"
+          STATUS=0
+          Scripts/ci-run.sh swift test || STATUS=$?
+          SUMMARY="$(grep -E "Executed [0-9]+ tests" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^[[:space:]]*//')"
+          echo "::notice title=Tests linux::${SUMMARY:-no summary found}"
+          MEDIA="$(grep -E "EVS-NOTE-MEDIA" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^.*EVS-NOTE-MEDIA //')"
+          echo "::notice title=Video linux::${MEDIA:-no video tests ran}"
+          exit $STATUS
+
+  windows:
+    runs-on: windows-latest
+    # Building FFmpeg, the first time after a change of machine, takes a good while.
+    timeout-minutes: 70
+    env:
+      SWIFT_RELEASE: 6.2.3
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      # Swift's own installer, from swift.org. It sets Path and SDKROOT for programs
+      # started afterwards; the steps below are given them here.
+      - name: Install Swift
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:SWIFT_RELEASE
+          $url = "https://download.swift.org/swift-${v}-release/windows10/swift-${v}-RELEASE/swift-${v}-RELEASE-windows10.exe"
+          $installer = Join-Path $env:RUNNER_TEMP 'swift-installer.exe'
+          curl.exe --fail --location --retry 3 --silent --show-error --output $installer $url
+          if ($LASTEXITCODE -ne 0) { throw "could not download $url" }
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid') { throw "the installer's signature is $($signature.Status)" }
+          $process = Start-Process -FilePath $installer -ArgumentList '-q' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "the Swift installer ended with $($process.ExitCode)" }
+          $added = @()
+          foreach ($level in 'Machine', 'User') {
+            $path = [Environment]::GetEnvironmentVariable('Path', $level)
+            if ($path) { $added += $path -split ';' | Where-Object { $_ -match 'Swift' } }
+            $sdk = [Environment]::GetEnvironmentVariable('SDKROOT', $level)
+            if ($sdk) { "SDKROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append }
+          }
+          if ($added.Count -eq 0) { throw 'the installer added nothing to Path' }
+          $added | Select-Object -Unique | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Toolchain
+        run: echo "::notice title=Toolchain windows::$(swift --version 2>&1 | head -n 1)"
+
+      # FFmpeg's libraries, for video: built from their source by vcpkg, without the
+      # parts under the GPL, so the app may be given out with them. Building takes a
+      # while, so what was built is kept for as long as vcpkg and this machine's
+      # image stay the same.
+      - name: FFmpeg, what it is built with
+        id: vcpkg
+        shell: pwsh
+        run: |
+          $commit = git -C $env:VCPKG_INSTALLATION_ROOT rev-parse --short HEAD
+          "key=ffmpeg-2-$commit-$env:ImageVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          $archives = Join-Path $env:RUNNER_TEMP 'vcpkg-archives'
+          New-Item -ItemType Directory -Force -Path $archives | Out-Null
+          "archives=$archives" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "VCPKG_DEFAULT_BINARY_CACHE=$archives" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: FFmpeg, as built before
+        id: ffmpeg-kept
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.vcpkg.outputs.archives }}
+          key: ${{ steps.vcpkg.outputs.key }}
+
+      - name: FFmpeg
+        shell: pwsh
+        run: pwsh -NoProfile -File Scripts/windows/ffmpeg.ps1
+
+      # Kept whether or not the rest of the run goes well.
+      - name: FFmpeg, kept for the next run
+        if: steps.ffmpeg-kept.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.vcpkg.outputs.archives }}
+          key: ${{ steps.vcpkg.outputs.key }}
+
+      - name: Build
+        run: Scripts/ci-run.sh swift build
+
+      - name: Test
+        run: |
+          STATUS=0
+          Scripts/ci-run.sh swift test || STATUS=$?
+          SUMMARY="$(grep -E "Executed [0-9]+ tests" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^[[:space:]]*//')"
+          echo "::notice title=Tests windows::${SUMMARY:-no summary found}"
+          # What the Direct3D tests say about themselves: here they run on Windows' own
+          # software renderer, the same on every machine.
+          NOTE="$(grep -E "EVS-NOTE " "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^.*EVS-NOTE //')"
+          SKIPPED="$(grep -cE "^Test Case .* skipped" "$RUNNER_TEMP/ci-run.log" || true)"
+          echo "::notice title=Direct3D windows::${NOTE:-no shaders were compiled}; $SKIPPED tests skipped"
+          # And the video tests: which FFmpeg, and which encoders this machine has.
+          MEDIA="$(grep -E "EVS-NOTE-MEDIA" "$RUNNER_TEMP/ci-run.log" | tail -n 1 | sed 's/^.*EVS-NOTE-MEDIA //')"
+          echo "::notice title=Video windows::${MEDIA:-no video tests ran}"
+          exit $STATUS
+
+      # The app as it is given out: built for release, in a folder with the libraries it
+      # runs with.
+      - name: Package
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File Scripts/windows/package.ps1 -Out (Join-Path $env:RUNNER_TEMP 'package')
+          exit $LASTEXITCODE
+
+      # That app, started and worked with the pointer and the keyboard as a person would,
+      # with pictures of the screen taken on the way.
+      - name: Work the app
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null } catch { Write-Host "the screen stays as it is: $_" }
+          $app = Join-Path $env:RUNNER_TEMP 'package/EVS Color/EVS Color.exe'
+          pwsh -NoProfile -File Scripts/windows/drive.ps1 -App $app -Out (Join-Path $env:RUNNER_TEMP 'shots')
+          exit $LASTEXITCODE
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: windows-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+
+      # The download: only an app that came through being worked is offered.
+      - uses: actions/upload-artifact@v6
+        with:
+          name: EVS-Color-Windows
+          path: ${{ runner.temp }}/package
+          if-no-files-found: error

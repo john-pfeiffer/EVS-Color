@@ -1,15 +1,19 @@
 # EVS Color
 
 A small, fast colour grading app for the Mac. It opens photos and video, converts
-log footage (Fujifilm F-Log, GoPro GP-Log) to a normal picture, straightens GoPro
-wide-angle video, and gives you a short list of controls, LUTs, a few effects and simple
-masks. Everything is drawn on the GPU, so a slider moves the picture on the next screen
+log footage (Fujifilm F-Log, GoPro GP-Log) to a normal picture, develops Nikon D300
+raw files with the camera's Picture Controls, straightens GoPro wide-angle video, and
+gives you a short list of controls, LUTs, a few effects and simple masks. Everything is drawn on the GPU, so a slider moves the picture on the next screen
 refresh.
 
 ![An F-Log clip converted and graded](Docs/screenshot-video.png)
 
 It needs a Mac running macOS 14 or later. The downloadable build is for Apple Silicon
 and is built and tested on macOS 15 and 26.
+
+There is also a [Windows version](#the-windows-version), built on the same colour
+core. It grades video, photos and Nikon D300 raw files, and has so far only run on
+GitHub's test machines.
 
 ## Getting the app
 
@@ -28,6 +32,10 @@ then go to **System Settings › Privacy & Security** and choose **Open Anyway**
 
 That leaves `build/EVS Color.app`, which you can double-click or move to Applications.
 
+**On Windows**, download the `EVS-Color-Windows` artifact of the latest green
+**Windows and Linux** run in the same place, unzip it, and start `EVS Color.exe` in
+the `EVS Color` folder. See [The Windows version](#the-windows-version).
+
 ## Using it
 
 The window has the picture on the left and the controls on the right, in three tabs:
@@ -39,7 +47,8 @@ The window has the picture on the left and the controls on the right, in three t
    GP-Log or GoPro Flat. The conversion to a normal picture is either the built-in
    one or a LUT of your choice, for example Fujifilm's official F-Log LUT. The app
    remembers the input settings per camera, so the next clip from the same camera
-   opens the same way.
+   opens the same way. A Nikon D300 raw file opens as **Nikon D300 RAW**, with the
+   Picture Control the camera was set to; more on that [below](#nikon-d300-raw-files).
 3. **Lens.** Takes the bend out of GoPro Wide, SuperView and HyperView, so the horizon
    and other straight lines are straight. A new GoPro clip that says it was shot in one
    of these opens straightened; for anything else, choose the lens yourself. More on
@@ -132,6 +141,127 @@ LUTs you import are copied into the app's library and stay available. Dropping a
 - The built-in conversion is this app's own tone curve. It is meant to look good,
   not to imitate any manufacturer's LUT.
 - Video is shown and exported as Rec.709, so what you see matches QuickTime Player.
+
+## Nikon D300 raw files
+
+The app develops the raw files (`.NEF`) of the Nikon D300 and D300S itself, from the
+values the sensor recorded, instead of taking the picture macOS makes of them.
+
+- **Picture Control.** A new raw file opens with the profile *Nikon D300 RAW* and the
+  Picture Control the camera was set to when the picture was taken: Standard, Neutral,
+  Vivid, Portrait, Landscape, or Monochrome with or without a yellow, orange, red or
+  green filter. Under **Input › Picture** you choose another one afterwards, as you
+  could have in the camera. A custom Picture Control opens as the one it was made from.
+- **Exposure, temperature and tint** work on the light the sensor recorded. Taking
+  exposure down opens up the bright end of the picture, as far as the sensor itself
+  was not full, and a change of white balance costs nothing.
+- **A conversion LUT**, if you choose one, comes after the Picture Control.
+- **Show original** shows what the camera would have made of the file: the Picture
+  Control and nothing of your grade.
+- **Raw and JPEG** from the same camera are remembered apart, so setting up the one
+  does not change how the other opens.
+- **The Standard profile** is still there for a raw file: it gives the picture macOS
+  makes of it, as before.
+- **As LUTs.** The same looks are in the LUT library as *Nikon D300 Standard*,
+  *Neutral*, *Vivid*, *Portrait*, *Landscape* and *Monochrome*, to use as a Look on
+  JPEGs and on footage from other cameras. They are ordinary `.cube` files (**Show LUT
+  Folder**), so other programs can use them too. One that you delete stays deleted.
+
+Nikon has never published LUTs or the recipe of its Picture Controls, so this is how
+close the app is, and where it is not:
+
+- **Reading the file is exact.** The sensor values the app reads are the same, bit
+  for bit, as those of the LibRaw library, checked on files from seven Nikon bodies:
+  12 and 14 bit, uncompressed, lossless and lossy.
+- **Standard is fitted to the camera's own pictures**: the JPEGs a D300 and a D700
+  put inside their raw files. On those two files the app's picture is typically
+  about 7 and 3 levels out of 255 away from the camera's. Two files is not many; with
+  raw and JPEG pairs of your own it can be made closer.
+- **Neutral and Vivid** have their strength of colour measured from one file each (a
+  D3 and a D90). Their contrast, and all of **Portrait, Landscape and the Monochrome
+  filters**, follow Nikon's description of them and are not measured.
+- **Not reproduced:** Active D-Lighting, which brightens the shadows of a picture in
+  the camera; the camera's noise reduction, so a high-ISO file is noisier than its
+  JPEG; lens corrections; and the fine-tuning of a Picture Control (sharpening,
+  contrast, brightness, saturation, hue) set in the camera.
+- **Other Nikon cameras** open as before, through macOS.
+
+## The Windows version
+
+The Windows app is a separate program built on the same colour core as the Mac app:
+the grade, the LUT reader, the Nikon raw decoder and the Picture Controls are the same
+code, and the picture is drawn by the same shaders, translated for Direct3D 11. A
+grade made on one opens on the other, and the same file with the same grade gives the
+same picture.
+
+It needs Windows 10 or 11, 64-bit, on an Intel or AMD processor. The download is a
+folder: keep `EVS Color.exe` together with the libraries beside it. It is not signed,
+so the first time Windows may say it protected your PC: choose **More info**, then
+**Run anyway**.
+
+What it does today:
+
+- **Video**: MOV, MP4 and MKV clips, among them the 10-bit HEVC that the X-T4 and the
+  GoPro record. Play and pause (Space), frame by frame (← and →), a timeline to drag,
+  sound, and the lens a GoPro clip was shot with straightened as it opens.
+- **Photos**: JPEG, PNG, TIFF, BMP and, where Windows has the codec, HEIC and WebP.
+- **Nikon D300 raw files**, developed by the app itself with the Picture Controls,
+  exactly as described above, and the Picture Controls as LUTs in the LUT library.
+- **The Grade page**: input profile, conversion LUT, Picture Control or gamut, lens
+  straightening, light, colour, the colour mixer, the colour wheels and a look LUT.
+- **The Effects page**, with every effect, Echo and Camera shake for clips among
+  them, and the **speed ramp** with its markers over the timeline (I and O set them)
+  and sound that slows down and speeds up with the picture. The **Masks page**, with
+  the outline and handles on the picture.
+- Presets, Undo and Redo, copying a grade to other files, showing the original
+  (hold `\` or Ctrl+B), a histogram and focus mode (F11).
+- **Export**: photos as JPEG, TIFF (16 bits) or PNG; clips as H.264, 10-bit HEVC or
+  Apple ProRes 422 HQ, in a .mov or .mp4 file, upright in Rec.709 with their sound.
+- Grades, presets and LUTs are kept under `AppData\Local\EVS Color` in your user
+  folder.
+
+The shortcuts are those [of the Mac](#shortcuts) with Ctrl in the place of ⌘, and
+these differences: Ctrl+Y redoes, F11 is focus mode, Home goes to the start of a clip,
+Page Up and Page Down go to the previous and next file (as ← and → do while a photo
+is on show), and Esc stops an export that is running.
+
+Video is read and written with [FFmpeg](https://ffmpeg.org), whose libraries lie
+beside the program (the `av…` and `sw…` files). They are built without its GPL parts
+and are used under the LGPL, version 2.1 or later; the licences of FFmpeg and of what
+it is built with are in the `Licenses` folder of the download. FFmpeg reads the clips
+itself, so Windows needs no HEVC add-on from the Store.
+
+Which formats a PC can export depends on its encoders, and the export panel offers
+only those it finds:
+
+- **Apple ProRes 422 HQ** is always there.
+- **H.264** is written by Windows' own encoder, or by the graphics card's.
+- **10-bit HEVC** takes a graphics card that encodes it: NVIDIA (NVENC), AMD (AMF) or
+  Intel (Quick Sync). Without one, choose ProRes to keep ten bits.
+
+What it does not do yet:
+
+- Clips are decoded by the processor, not the graphics card, so large pictures (4K
+  at 60 frames a second, the GoPro's 5.3K) may drop frames while playing. How well
+  they play has not been measured on a real PC. Export is not affected: it takes
+  every frame.
+- Dragging the timeline of a long-GOP clip (most camera files) decodes from the last
+  key frame to the frame under the pointer, so it follows more slowly than on the Mac.
+- An exported clip's sound is written anew as AAC; on the Mac it is copied as it was.
+- Colour profiles embedded in photos are not read: a picture is taken as sRGB.
+- Export does not carry the camera's metadata over, and cannot write HEIC.
+- The controls are worked with the pointer: Tab does not move between them.
+
+It has only ever run on GitHub's Windows machines. Every push builds it there, runs
+the same pixel-by-pixel tests against the CPU reference as on the Mac, reads and
+writes test clips, and works the packaged app with real mouse and keyboard input:
+opening a raw file, choosing a Picture Control, sliders, Undo, colour wheels, effects,
+a mask, focus mode, export and presets, then playing a clip, stepping and jumping in
+it, switching on Echo and a speed ramp, and exporting it as a movie that is read back.
+Those machines draw with Windows' software renderer and have no sound output and no
+graphics card, so three things have never run anywhere: **sound coming out of a PC**,
+**10-bit HEVC export**, and **the whole app on a real graphics card and screen**. They
+need a first try on your PC.
 
 ## Straightening GoPro footage
 
@@ -231,19 +361,41 @@ One Swift package, no Xcode project:
 
 | Target | What it is |
 | --- | --- |
-| `EVSColorCore` | The grade model, `.cube` parser, log curves, colour maths, the lens model and a CPU reference of the whole pipeline. Pure Swift; builds and tests on Linux. |
+| `EVSColorCore` | The grade model, `.cube` parser and writer, log curves, colour maths, the lens model, the Nikon raw decoder and Picture Controls, the library of saved grades and LUTs, and a CPU reference of the whole pipeline. Pure Swift; builds and tests on Linux. |
 | `EVSColorRender` | Metal renderer and shaders (compiled at run time from Swift strings), video frame textures, photo loading, photo and video export. |
 | `EVSColor` | The SwiftUI app. `DesignSystem/` holds the tokens (`Theme.swift`) and every control. |
-| `evs-ref` | A command-line tool that grades a PPM image through the CPU reference. |
-| `evs-sample` | Writes a sample photo, a short F-Log clip with audio and a chart of lines bent by a wide lens, for trying the app without camera files. |
+| `evs-ref` | A command-line tool that grades a PPM image or a Nikon D300 raw file through the CPU reference, and writes the Picture Controls as `.cube` files. |
+| `evs-sample` | Writes a sample photo, a short F-Log clip with audio, a chart of lines bent by a wide lens and a scene as a Nikon D300 raw file, for trying the app without camera files. |
 | `evs-pointer` | Sends real mouse moves, clicks and drags, so the GitHub build can exercise the interface. |
+| `CEVSWin` | Windows only: Direct3D 11, the Windows Imaging Component, sound output (WASAPI) and the window (Win32, Direct2D, DirectWrite) behind a small C interface. Elsewhere it compiles to stubs, so the rest builds on Linux. |
+| `CEVSMedia`, `EVSMedia` | Windows and Linux: reading and writing video with FFmpeg's libraries behind a small C interface, and its Swift face. Without FFmpeg (the environment variable `EVS_FFMPEG` not set) it compiles to stubs and the app has no video. |
+| `EVSColorD3D` | The Windows renderer. It takes the Metal shader sources from the core and rewrites them as HLSL, so there is one set of shaders. |
+| `EVSColorWin` | The Windows app: its own small toolkit drawn with Direct2D, following the same theme values as the Mac app, the player, and video export. |
 
 ```bash
 swift test
 ```
 
 runs everything. On a Mac that includes the GPU tests, which compare the shader's
-output with the CPU reference pixel by pixel and round-trip real video encodes.
+output with the CPU reference pixel by pixel and round-trip real video encodes. On
+Windows it includes the same comparison for the Direct3D renderer.
+
+The Windows app is built with Swift for Windows (swift.org), which needs Visual
+Studio's C++ tools. For video it needs FFmpeg's libraries, which
+`Scripts/windows/ffmpeg.ps1` builds with vcpkg under the LGPL; it says what to set
+`EVS_FFMPEG` to. Then:
+
+```bash
+swift build --product EVSColorWin
+```
+
+On Linux, `EVS_FFMPEG=system swift test` runs the video tests against the
+distribution's FFmpeg.
+
+`Scripts/windows/package.ps1 -Out <folder>` makes the folder that is offered as a
+download, and `Scripts/windows/drive.ps1` is what works the app with pointer and
+keyboard in the GitHub build; its screenshots are in the run's `windows-screenshots`
+artifact.
 
 Every control in every state is on one screen, the component gallery. Open it by
 launching the app with `-gallery 1` (2 and 3 are its other pages):
@@ -256,7 +408,10 @@ The GitHub build also launches the packaged app on the sample media and drives i
 with real mouse and keyboard input: it drags a slider and a mask handle and checks
 the saved grade, walks the controls with Tab, goes in and out of focus mode, exports
 a video and a photo through the interface, and takes screenshots throughout. Those
-are in the run's `screenshots` artifact.
+are in the run's `screenshots` artifact. Most of what it finds is written out for a
+person to judge. The few checks with one right answer fail the build: an item of the
+Grade menu that is not there, and a grade pasted onto other files that is not the one
+expected. They are listed in `interface-checks.txt` in the same artifact.
 
 The app times every drag itself: how long the main thread is busy each time it
 wakes, how long a frame takes to prepare, and how long a change waits before it is

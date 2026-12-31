@@ -84,6 +84,9 @@ public enum ShaderMode: Int {
     case standard = 0
     case logBuiltIn = 1
     case logLUT = 2
+    /// Linear light through `LogCurves.shaper`, then the conversion LUT: a developed
+    /// raw file and its Picture Control.
+    case sceneLUT = 3
 }
 
 public struct LUTInfo: Equatable {
@@ -132,6 +135,14 @@ public struct FilmicCurve {
     /// The curve for a camera profile: its white point is the level where that
     /// profile's encoding clips, so a clipped highlight always reaches display white.
     public init(profile: InputProfile) {
+        if profile == .nikonRaw {
+            // The nearest this curve comes to the camera's own. Only seen for the moment
+            // it takes to build the Picture Control's LUT.
+            contrast = 1.78
+            white = Double(RawDevelop.sceneWhite)
+            huePreserve = 0
+            return
+        }
         let clip = Double(LogCurves.decode(1.0, profile)) * profile.sceneScale
         white = min(max(clip, 1.0), 64.0)
     }
@@ -225,7 +236,7 @@ public struct GradeUniforms: Equatable {
         case .rec2020: return .rec2020
         case .auto:
             switch input.profile {
-            case .standard: return .rec709
+            case .standard, .nikonRaw: return .rec709
             case .fLog, .fLog2: return .rec2020
             case .gpLog, .goProFlat: return context.sourcePrimaries
             }
@@ -242,9 +253,13 @@ public struct GradeUniforms: Equatable {
 
         // --- Input / conversion ---------------------------------------------------
         let profile = s.input.profile
-        let wantsLUT = s.input.conversion == .lut && context.techLUT != nil
+        // A raw file's LUT is its Picture Control, with the chosen conversion LUT behind
+        // it if there is one: it is used whatever the conversion is set to.
+        let wantsLUT = (s.input.conversion == .lut || profile == .nikonRaw) && context.techLUT != nil
         let mode: ShaderMode
-        if !profile.isLog {
+        if profile == .nikonRaw {
+            mode = wantsLUT ? .sceneLUT : .logBuiltIn
+        } else if !profile.isLog {
             mode = .standard
         } else {
             mode = wantsLUT ? .logLUT : .logBuiltIn
@@ -252,7 +267,7 @@ public struct GradeUniforms: Equatable {
         let gamut = resolvedPrimaries(s.input, context: context)
         let gain = pow(2.0, s.basic.exposure)
         var pre = ColorMath.whiteBalance(temperature: s.basic.temperature, tint: s.basic.tint, primaries: gamut) * gain
-        if mode == .logBuiltIn {
+        if mode == .logBuiltIn || mode == .sceneLUT {
             pre = ColorMath.convert(from: gamut, to: .rec709) * pre * profile.sceneScale
         }
         u[.preM0] = pre.column(0)

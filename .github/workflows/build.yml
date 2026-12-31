@@ -2,6 +2,17 @@ name: Build
 
 on:
   push:
+    # What only the Windows app is made of leaves the Mac app as it was.
+    paths-ignore:
+      - 'Sources/CEVSWin/**'
+      - 'Sources/EVSColorD3D/**'
+      - 'Sources/EVSColorWin/**'
+      - 'Tests/EVSColorD3DTests/**'
+      - 'Sources/CEVSMedia/**'
+      - 'Sources/EVSMedia/**'
+      - 'Tests/EVSMediaTests/**'
+      - 'Scripts/windows/**'
+      - '.github/workflows/windows.yml'
   workflow_dispatch:
 
 permissions:
@@ -74,3 +85,23 @@ jobs:
           name: EVS-Color
           path: build/EVS-Color.zip
           if-no-files-found: error
+
+      # What the screenshot run checked and has one right answer for: a menu item that
+      # is there, a paste that left the grade it should. Last, so that the pictures and
+      # the app are kept whatever it says.
+      - name: Interface checks
+        if: matrix.os == 'macos-26'
+        run: |
+          checks=build/screenshots/interface-checks.txt
+          if [ ! -s "$checks" ]; then
+            echo "::error title=Interface checks::none ran: the screenshot step stopped before them"
+            exit 1
+          fi
+          cat "$checks"
+          if grep -q '^FAILED' "$checks"; then
+            exit 1
+          fi
+          if ! grep -q '^ok      the script ran to its end$' "$checks"; then
+            echo "::error title=Interface checks::the screenshot step stopped part of the way through"
+            exit 1
+          fi

@@ -77,7 +77,7 @@ with open(sys.argv[1], "w") as f:
 PY
 cp "$SUPPORT/LUTs/Warm Cool.cube" "$SUPPORT/LUTs/$LONG_LUT.cube"
 
-# seed <movie|photo|long|chart|gopro> <grades JSON, with the same words in capitals
+# seed <movie|photo|long|chart|gopro|raw> <grades JSON, with the same words in capitals
 # standing for the sample paths>
 seed() {
   python3 - "$SUPPORT" "$SAMPLES" "$1" "$2" "$LONG_NAME" <<'PY'
@@ -89,6 +89,7 @@ paths = {
     "LONG": os.path.join(samples, long_name),
     "CHART": os.path.join(samples, "sample-wide.png"),
     "GOPRO": os.path.join(samples, "sample-gopro.mov"),
+    "RAW": os.path.join(samples, "sample-d300.nef"),
 }
 data = json.loads(grades)
 files = [paths["MOVIE"], paths["PHOTO"]]
@@ -103,10 +104,38 @@ json.dump(grades, open(os.path.join(support, "grades.json"), "w"))
 PY
 }
 
-# Chooses an item of the Grade menu by its name.
+# The checks with one right answer, one to a line of this file: `ok` or `FAILED`, then
+# what was checked. The build's next step reads it, and is red on a FAILED line or on no
+# line at all. The rest of this script is pictures and notices for a person to judge.
+CHECKS="$OUT/interface-checks.txt"
+: > "$CHECKS"
+passed() {
+  echo "ok      $1" | tee -a "$CHECKS"
+}
+failed() {
+  echo "FAILED  $1" >> "$CHECKS"
+  echo "::error title=Interface check::$1"
+}
+# expect_equal <what> <what came out> <what should have>
+expect_equal() {
+  if [ "$2" = "$3" ]; then
+    passed "$1: $2"
+  else
+    failed "$1: got '$2', expected '$3'"
+  fi
+}
+
+# Chooses an item of the Grade menu by its name. An item that is not there fails the
+# build, and says what the menu holds instead and which keys the system takes to be held:
+# the names of the paste items follow the selection, and the selection follows the keys.
 grade_menu() {
-  osascript -e "tell application \"System Events\" to tell (first process whose name is \"EVSColor\") to click menu item \"$1\" of menu 1 of menu bar item \"Grade\" of menu bar 1" > /dev/null \
-    || echo "note: no menu item '$1'"
+  if osascript -e "tell application \"System Events\" to tell (first process whose name is \"EVSColor\") to click menu item \"$1\" of menu 1 of menu bar item \"Grade\" of menu bar 1" > /dev/null; then
+    passed "Grade menu: $1"
+  else
+    local items
+    items="$(osascript -e 'tell application "System Events" to tell (first process whose name is "EVSColor") to get name of every menu item of menu 1 of menu bar item "Grade" of menu bar 1' 2>&1)"
+    failed "no item '$1' in the Grade menu, which holds: $items; $("$POINTER" keys 2>&1)"
+  fi
   sleep "${2:-2}"
 }
 
@@ -115,7 +144,8 @@ saved() {
   python3 - "$SUPPORT" "$SAMPLES" "$LONG_NAME" "$@" <<'PY'
 import json, os, sys
 support, samples, long_name, which = sys.argv[1:5]
-name = {"MOVIE": "sample-flog.mov", "PHOTO": "sample-photo.png", "LONG": long_name, "GOPRO": "sample-gopro.mov"}[which]
+name = {"MOVIE": "sample-flog.mov", "PHOTO": "sample-photo.png", "LONG": long_name, "GOPRO": "sample-gopro.mov",
+        "RAW": "sample-d300.nef"}[which]
 value = json.load(open(os.path.join(support, "grades.json"))).get(os.path.join(samples, name), {})
 for key in sys.argv[5:]:
     value = value[int(key)] if isinstance(value, list) else value.get(key, {})
@@ -172,6 +202,8 @@ place() {
   ORIGINAL_X=$(( LEFT_W - 187 ))
   FIELD_X=$(( CUR_W - 124 ))
   PROFILE_Y=198
+  # The third row of the Input section, 32 points a row: a raw file's Picture Control.
+  PICTURE_Y=$(( PROFILE_Y + 64 ))
   ZOOM_Y=404
   EXPOSURE_Y=484
   EXPOSURE_ZERO_X=$(( CUR_W - 148 ))
@@ -550,6 +582,47 @@ export_through_ui 7-video-export "sample-flog graded.mov"
 seed photo "$PHOTO_GRADE"
 export_through_ui 8-photo-export "sample-photo graded.jpg"
 
+# ---- A Nikon D300 raw file. The app develops it itself and opens it through the
+# Picture Control the camera was set to, which for the sample is Vivid.
+seed raw '{}'
+launch -inspectorTab grade
+sleep 2
+capture 8r-raw-as-shot
+# Another Picture Control from the menu: down from Vivid to Monochrome.
+pointer click "$FIELD_X" "$PICTURE_Y"
+press "$KEY_DOWN" 1
+capture 8s-raw-picture-controls
+press "$KEY_DOWN" 1
+press "$KEY_DOWN" 1
+press "$KEY_DOWN" 1
+press "$KEY_RETURN" 3
+capture 8t-raw-monochrome
+RAW_SAVED="profile $(saved RAW input profile), Picture Control $(saved RAW input pictureControl)"
+# The profile menu, which offers the raw profile for this file; then Standard from it,
+# which is the picture macOS makes of the file, if it can read it.
+pointer click "$FIELD_X" "$PROFILE_Y"
+press "$KEY_DOWN" 1
+capture 8u-raw-profiles
+press "$KEY_ESCAPE" 1
+quit_app
+echo "::notice title=Nikon D300 raw file::after choosing Monochrome in the menu the saved grade has $RAW_SAVED (expected profile 5, Picture Control monochrome)"
+
+# A raw file holds more of the highlights than a picture: two stops down, the sky
+# around the sun comes back. And the looks of the camera are in the LUT library.
+seed raw '{"RAW": {"input": {"profile": 5, "pictureControl": "landscape"}, "basic": {"exposure": -2}}}'
+launch -inspectorTab grade
+sleep 2
+capture 8v-raw-two-stops-down
+# Its original is the camera's picture: the Picture Control without the grade.
+grade_menu "Show Original"
+capture 8w-raw-original
+grade_menu "Show Graded" 1
+quit_app
+ls "$SUPPORT/LUTs" | grep -c "^Nikon D300 " | sed 's/^/Nikon D300 looks in the LUT library: /'
+
+seed raw '{"RAW": {"input": {"profile": 5, "pictureControl": "landscape"}, "basic": {"exposure": -0.5}}}'
+export_through_ui 8x-raw-export "sample-d300 graded.jpg"
+
 # ---- Content that tries to break the layout: a very long file name and LUT name, the
 # most masks a file can have, and the smallest window.
 EIGHT_MASKS="$(python3 - "$LONG_LUT" <<'PY'
@@ -782,7 +855,11 @@ PASTED_ALL="the clip: $(pasted MOVIE); the photo: $(pasted PHOTO)"
 seed long "$SOURCE_GRADE"
 launch -inspectorTab effects
 grade_menu "Copy Grade" 1
+# After the ⌘-click and the ⇧⌘V above: a key the system still took to be held would make
+# this plain click add the photo to the selection, and not show it by itself.
+echo "before the plain click: $("$POINTER" keys 2>&1)"
 pointer click 172 "$THUMB_Y"
+SELECTED_ALONE="$(session_now)"
 grade_menu "Paste Effects Only"
 capture c5-effects-only
 quit_app
@@ -797,6 +874,11 @@ capture c6-masks-onto-all
 quit_app
 PASTED_MASKS="$(pasted PHOTO)"
 echo "::notice title=Copy and paste between files::all onto two: $PASTED_ALL (expected exposure 0.7, orange 50, glow 60 and 1 mask on both, and the clip still with profile 1)%0Aeffects only: $PASTED_EFFECTS (expected exposure 0, orange 0, glow 60, 0 masks)%0Amasks only onto three: $PASTED_MASKS (expected exposure 0, orange 0, glow 0, 1 mask)"
+expect_equal "paste all onto two files" "$PASTED_ALL" \
+  "the clip: exposure 0.7, orange 50, glow 60, 1 masks, profile 1; the photo: exposure 0.7, orange 50, glow 60, 1 masks, profile 0"
+expect_equal "a plain click after a ⌘-click shows that file by itself" "$SELECTED_ALONE" "sample-photo.png selected, 3 files"
+expect_equal "paste effects only" "$PASTED_EFFECTS" "exposure 0, orange 0, glow 60, 0 masks, profile 0"
+expect_equal "paste masks only onto three files" "$PASTED_MASKS" "exposure 0, orange 0, glow 0, 1 masks, profile 0"
 
 # ---- Focus mode: full screen shows the picture alone, and the panels come in from the
 # right and bottom edges of the screen. In full screen the window starts at the screen's
@@ -948,4 +1030,6 @@ else
 fi
 echo "::notice title=From the app's log::${LAUNCHES:-no launch was timed}%0Awindow set up $(grep -c 'window chrome attached' "$OUT/window.log") times; macOS moved its buttons and the app put them back $(grep -c 'window buttons put back' "$OUT/window.log") times%0AReduce Motion: the runner came with it set to '$MOTION_DEFAULT'; the app saw it off $(grep -c 'reduce motion is off' "$OUT/window.log") times and on $(grep -c 'reduce motion is on' "$OUT/window.log") times"
 
+# Said last: without this line the checks above may not all have run.
+passed "the script ran to its end"
 ls -la "$OUT"

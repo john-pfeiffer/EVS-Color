@@ -140,7 +140,12 @@ final class AppModel: ObservableObject {
 
     /// Before/after: shows the file untouched.
     @Published var showOriginal = false {
-        didSet { viewer.bypass = showOriginal }
+        didSet {
+            viewer.bypass = showOriginal
+            if showOriginal != oldValue, grade.original != nil {
+                syncLUTs()
+            }
+        }
     }
 
     /// The window fills the screen.
@@ -191,6 +196,11 @@ final class AppModel: ObservableObject {
     private var grades: [String: GradeSettings] = [:]
     private var cameraDefaults: [String: InputSettings] = [:]
     private var lutCache: [String: CubeLUT] = [:]
+    /// While a photo is decoded again for another profile: the input settings the
+    /// picture still on screen was decoded for.
+    private var shownInput: InputSettings?
+    /// The last conversion LUT made for a raw file, and what it was made for.
+    private var rawConversion: (key: String?, lut: CubeLUT)?
     private var loadedTechLUT: String?
     private var loadedLookLUT: String?
     private var undoStack: [GradeSettings] = []
@@ -212,6 +222,10 @@ final class AppModel: ObservableObject {
         grades = library.load([String: GradeSettings].self, from: "grades.json") ?? [:]
         presets = library.load([Preset].self, from: "presets.json") ?? []
         cameraDefaults = library.load([String: InputSettings].self, from: "cameras.json") ?? [:]
+        // The Nikon D300's Picture Controls, as looks for any picture.
+        library.addOnce(PictureControl.libraryLooks.map(\.lutName)) { name in
+            PictureControl.libraryLooks.first { $0.lutName == name }?.cube()
+        }
         lutNames = library.lutNames()
         viewer.model = self
         viewer.player = player
@@ -430,9 +444,15 @@ final class AppModel: ObservableObject {
                     rejected.append(url.lastPathComponent)
                     continue
                 }
-                let camera = await MediaProbe.camera(of: url, kind: kind)
+                // A raw file the app develops itself says what it is; reading it takes a
+                // moment, so not here on the main thread.
+                let raw = await Task.detached { MediaProbe.raw(of: url, kind: kind) }.value
+                var camera = raw?.camera
+                if camera == nil {
+                    camera = await MediaProbe.camera(of: url, kind: kind)
+                }
                 let lens = await MediaProbe.recordedLens(of: url, kind: kind)
-                let item = MediaItem(url: url, kind: kind, camera: camera, recordedLens: lens)
+                let item = MediaItem(url: url, kind: kind, camera: camera, recordedLens: lens, rawControl: raw?.control)
                 items.append(item)
                 firstID = firstID ?? item.id
                 let id = item.id
@@ -538,6 +558,7 @@ final class AppModel: ObservableObject {
         updateUndoState()
         selectedMaskID = nil
         showOriginal = false
+        shownInput = nil
         loadGeneration += 1
         let generation = loadGeneration
 
@@ -549,7 +570,12 @@ final class AppModel: ObservableObject {
         }
 
         isRestoring = true
-        grade = grades[item.url.path] ?? defaultGrade(for: item)
+        var opened = grades[item.url.path] ?? defaultGrade(for: item)
+        if opened.input.profile == .nikonRaw, !item.isDevelopable {
+            // The raw profile is for files the app develops itself.
+            opened.input.profile = .standard
+        }
+        grade = opened
         isRestoring = false
         viewer.settings = grade
         syncLUTs()
@@ -558,18 +584,7 @@ final class AppModel: ObservableObject {
         switch item.kind {
         case .photo:
             player.unload()
-            Task {
-                do {
-                    let photo = try await viewer.decodePhoto(item.url)
-                    guard generation == loadGeneration else { return }
-                    viewer.show(photo: photo)
-                } catch {
-                    guard generation == loadGeneration else { return }
-                    viewer.showNothing()
-                    alert = AlertMessage(title: "Could not open \(item.name)", message: error.localizedDescription)
-                }
-                isLoading = false
-            }
+            loadPhoto(item, generation: generation, keepingView: false)
         case .video:
             Task {
                 do {
@@ -589,13 +604,53 @@ final class AppModel: ObservableObject {
         saveSession()
     }
 
+    /// Decodes a photo and shows it. A raw file with the "Nikon D300 RAW" profile is
+    /// developed by the app; with any other profile it is the picture macOS makes of it.
+    private func loadPhoto(_ item: MediaItem, generation: Int, keepingView: Bool) {
+        let develop = grade.input.profile == .nikonRaw
+        Task {
+            do {
+                let photo = try await viewer.decodePhoto(item.url, develop: develop)
+                guard generation == loadGeneration else { return }
+                shownInput = nil
+                if grade.input.profile == .nikonRaw, !photo.isDeveloped {
+                    // The profile is for a file the app develops, and this is not one.
+                    isRestoring = true
+                    grade.input.profile = .standard
+                    isRestoring = false
+                }
+                viewer.settings = grade
+                syncLUTs()
+                viewer.show(photo: photo, keepingView: keepingView)
+            } catch {
+                guard generation == loadGeneration else { return }
+                shownInput = nil
+                viewer.settings = grade
+                syncLUTs()
+                viewer.showNothing()
+                alert = AlertMessage(title: "Could not open \(item.name)", message: error.localizedDescription)
+            }
+            isLoading = false
+        }
+    }
+
     /// A new file starts ungraded, with the input settings last used for its camera and
     /// the lens it was shot with straightened. The lens is not remembered per camera: a
     /// GoPro changes it from clip to clip.
     private func defaultGrade(for item: MediaItem) -> GradeSettings {
         var g = GradeSettings()
-        if let camera = item.camera, let input = cameraDefaults[camera] {
+        if let key = item.memoryKey, let input = cameraDefaults[key] {
             g.input = input
+        } else if item.isDevelopable {
+            g.input.profile = .nikonRaw
+        }
+        if g.input.profile == .nikonRaw {
+            if let control = item.rawControl {
+                // A raw file opens with the Picture Control it was taken with.
+                g.input.pictureControl = control
+            } else {
+                g.input.profile = .standard
+            }
         }
         g.lens = item.defaultLens
         return g
@@ -605,8 +660,21 @@ final class AppModel: ObservableObject {
 
     private func gradeDidChange(from old: GradeSettings) {
         InteractionMeter.shared.noteChange()
-        viewer.settings = grade
-        syncLUTs()
+        // Going to or from the app's own development of a raw file needs the file decoded
+        // again. Until that is done the picture on screen stays as it was.
+        let redevelops = !isRestoring && selectedItem?.kind == .photo
+            && (grade.input.profile == .nikonRaw) != (old.input.profile == .nikonRaw)
+        if redevelops, shownInput == nil {
+            shownInput = old.input
+        }
+        if let shownInput, !isRestoring {
+            var held = grade
+            held.input = shownInput
+            viewer.settings = held
+        } else {
+            viewer.settings = grade
+            syncLUTs()
+        }
         if grade.speed != old.speed {
             syncSpeed()
         }
@@ -615,8 +683,13 @@ final class AppModel: ObservableObject {
         }
         guard !isRestoring, let item = selectedItem else { return }
         grades[item.url.path] = grade
-        if grade.input != old.input, let camera = item.camera {
-            cameraDefaults[camera] = grade.input
+        if grade.input != old.input, let key = item.memoryKey {
+            cameraDefaults[key] = grade.input
+        }
+        if redevelops {
+            loadGeneration += 1
+            isLoading = true
+            loadPhoto(item, generation: loadGeneration, keepingView: true)
         }
         scheduleSave()
     }
@@ -924,6 +997,7 @@ final class AppModel: ObservableObject {
         }
         lutNames = library.lutNames()
         // A re-imported LUT may already be in use.
+        rawConversion = nil
         loadedTechLUT = nil
         loadedLookLUT = nil
         viewer.setTechLUT(nil)
@@ -939,6 +1013,7 @@ final class AppModel: ObservableObject {
         library.removeLUT(name)
         lutCache[name] = nil
         lutNames = library.lutNames()
+        rawConversion = nil
         loadedTechLUT = nil
         loadedLookLUT = nil
         viewer.setTechLUT(nil)
@@ -957,18 +1032,37 @@ final class AppModel: ObservableObject {
         return lut
     }
 
-    private var wantedTechLUT: String? {
-        grade.input.conversion == .lut ? grade.input.conversionLUT : nil
+    /// What tells one conversion LUT from another: the name of the one chosen, and for
+    /// a raw file its Picture Control as well, which is a LUT the app makes.
+    private func techLUTKey(for input: InputSettings) -> String? {
+        let chosen = input.conversion == .lut ? input.conversionLUT : nil
+        if input.profile == .nikonRaw {
+            return "\u{1}\(input.pictureControl.rawValue)\u{1}\(chosen ?? "")"
+        }
+        return chosen
+    }
+
+    /// The conversion LUT a grade is shown through, if it has one.
+    private func techLUT(for input: InputSettings) -> CubeLUT? {
+        let chosen = input.conversion == .lut ? input.conversionLUT.flatMap { cube(named: $0) } : nil
+        guard input.profile == .nikonRaw else { return chosen }
+        let key = techLUTKey(for: input)
+        if let made = rawConversion, made.key == key { return made.lut }
+        guard let lut = input.rawConversion(chosen: chosen) else { return nil }
+        rawConversion = (key, lut)
+        return lut
     }
 
     /// Gives the renderer the LUTs the current grade names, loading them on first use.
+    /// While the original of a raw file is on show, those are its Picture Control alone.
     private func syncLUTs() {
-        let tech = wantedTechLUT
+        let shown = showOriginal ? grade.original ?? grade : grade
+        let tech = techLUTKey(for: shown.input)
         if tech != loadedTechLUT {
             loadedTechLUT = tech
-            viewer.setTechLUT(tech.flatMap { cube(named: $0) })
+            viewer.setTechLUT(techLUT(for: shown.input))
         }
-        let look = grade.look.lut
+        let look = shown.look.lut
         if look != loadedLookLUT {
             loadedLookLUT = look
             viewer.setLookLUT(look.flatMap { cube(named: $0) })
@@ -1082,7 +1176,7 @@ final class AppModel: ObservableObject {
         self.exporter = exporter
         exportJob = ExportJob(name: destination.lastPathComponent, progress: 0)
         let settings = grade
-        let tech = wantedTechLUT.flatMap { cube(named: $0) }
+        let tech = techLUT(for: grade.input)
         let look = grade.look.lut.flatMap { cube(named: $0) }
         let options = videoExport
         Task {
@@ -1112,7 +1206,13 @@ final class AppModel: ObservableObject {
     }
 
     private func exportPhoto(_ item: MediaItem, to destination: URL) {
-        guard let photo = viewer.currentPhoto, let renderer = viewer.renderer else { return }
+        // Not a picture that is still being decoded for another profile.
+        guard shownInput == nil, let photo = viewer.currentPhoto, let renderer = viewer.renderer else { return }
+        // The graded picture is exported, whichever is on show: a raw file's original
+        // has other LUTs loaded.
+        if showOriginal, grade.original != nil {
+            showOriginal = false
+        }
         var options = FrameOptions(settings: grade)
         // 8-bit formats get a touch of dither against banding; 16-bit TIFF does not need it.
         options.ditherAmplitude = photoFormat == .tiff ? 0 : 1.0 / 255.0

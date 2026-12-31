@@ -112,6 +112,72 @@ final class MediaTests: XCTestCase {
         }
     }
 
+    // MARK: Raw files
+
+    func testNikonRawIsDevelopedByTheApp() throws {
+        let r = try makeRenderer()
+        let loader = PhotoLoader(device: r.device)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("evs-raw-\(UUID().uuidString).nef")
+        try SampleScene(width: 300, height: 200).nikonRaw(pictureControl: .landscape).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let file = try XCTUnwrap(PhotoLoader.developable(url))
+        XCTAssertEqual(file.cameraName, "Nikon D300")
+        XCTAssertEqual(file.settings.pictureControl, .landscape)
+
+        let photo = try loader.load(url: url, develop: true)
+        XCTAssertTrue(photo.isDeveloped)
+        XCTAssertTrue(photo.isRAW)
+        XCTAssertEqual(photo.width, 300)
+        XCTAssertEqual(photo.height, 200)
+        XCTAssertEqual(photo.texture.pixelFormat, .rgba16Float)
+
+        // Through its Picture Control the picture is the one the core makes of the file.
+        var options = FrameOptions(settings: GradeSettings())
+        options.settings.input.profile = .nikonRaw
+        options.settings.input.pictureControl = .landscape
+        options.ditherAmplitude = 0
+        let lut = try XCTUnwrap(options.settings.input.rawConversion(chosen: nil))
+        r.setTechLUT(lut)
+        let px = Renderer.readPixels(try r.renderImage(source: photo.source, options: options))
+        let picture = try file.develop()
+        let reference = ReferencePipeline(settings: options.settings, aspect: photo.source.aspect, techLUT: lut, lookLUT: nil)
+        // Sky, the sun, the hills, the ground, a patch of the chart and of the grey ramp.
+        for (x, y) in [(30, 20), (216, 40), (150, 110), (20, 150), (50, 168), (200, 187)] {
+            let uv = Vec2((Float(x) + 0.5) / 300, (Float(y) + 0.5) / 200)
+            assertColor(pixel(px, 300, x, y), reference.grade(picture.pixel(x, y), uv: uv), accuracy: 0.004, "at \(x), \(y)")
+        }
+        // The sun is far brighter than white and comes out white, the sky does not.
+        assertColor(pixel(px, 300, 216, 40), Vec3(repeating: 1), accuracy: 0.01, "the sun")
+        XCTAssertLessThan(pixel(px, 300, 30, 20).x, 0.6)
+    }
+
+    func testOnlyRawFilesTheAppKnowsAreDeveloped() throws {
+        let r = try makeRenderer()
+        let loader = PhotoLoader(device: r.device)
+        // An ordinary picture is loaded as ever, also when development was asked for.
+        let png = try writeImage(try quadrantImage(), type: .png)
+        defer { try? FileManager.default.removeItem(at: png) }
+        XCTAssertNil(PhotoLoader.developable(png))
+        let photo = try loader.load(url: png, develop: true)
+        XCTAssertFalse(photo.isDeveloped)
+        assertColor(pixel(try readPhoto(photo, r), 64, 8, 8), red, accuracy: 0.02, "top-left")
+
+        // A file that only has the name of a raw file is not taken for one.
+        let fake = FileManager.default.temporaryDirectory.appendingPathComponent("evs-fake-\(UUID().uuidString).nef")
+        try Data("not a raw file".utf8).write(to: fake)
+        defer { try? FileManager.default.removeItem(at: fake) }
+        XCTAssertNil(PhotoLoader.developable(fake))
+
+        // Another Nikon's raw file is left to macOS.
+        let other = FileManager.default.temporaryDirectory.appendingPathComponent("evs-other-\(UUID().uuidString).nef")
+        let camera = try XCTUnwrap(NikonCamera.named("NIKON D300"))
+        let sensor = NikonRawWriter.sensor(width: 64, height: 48, camera: camera) { _, _ in Vec3(repeating: 0.18) }
+        try NikonRawWriter.file(sensor: sensor, model: "NIKON D40").write(to: other)
+        defer { try? FileManager.default.removeItem(at: other) }
+        XCTAssertNil(PhotoLoader.developable(other))
+    }
+
     func testUnreadablePhotoThrows() throws {
         let r = try makeRenderer()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("evs-not-an-image-\(UUID().uuidString).jpg")

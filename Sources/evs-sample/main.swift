@@ -17,64 +17,10 @@ import UniformTypeIdentifiers
 // conversion, highlight roll-off, glow and masks all have something to work on.
 //
 // It also writes `sample-wide.png`: a wall of straight lines as a GoPro in Wide would
-// photograph it, to judge the lens correction by.
+// photograph it, to judge the lens correction by; and `sample-d300.nef`, the scene as
+// a Nikon D300 would have recorded it in a raw file, set to the Vivid Picture Control.
 
-struct Scene {
-    let width: Int
-    let height: Int
-
-    /// Scene-linear Rec.709 colour at a pixel; 0.18 is mid grey, the sun is far above 1.
-    func color(x: Int, y: Int, sunX: Double) -> Vec3 {
-        let u = (Double(x) + 0.5) / Double(width), v = (Double(y) + 0.5) / Double(height)
-        let aspect = Double(width) / Double(height)
-
-        // Sky: deep blue overhead, pale and warm at the horizon.
-        let horizon = 0.62
-        var c: Vec3
-        if v < horizon {
-            let t = Float(v / horizon)
-            let top = Vec3(0.08, 0.2, 0.55), low = Vec3(0.75, 0.62, 0.5)
-            c = mix3(top, low, powf(t, 1.6))
-        } else {
-            // Ground: green falling off into shadow towards the viewer.
-            let t = Float((v - horizon) / (1 - horizon))
-            c = mix3(Vec3(0.16, 0.2, 0.07), Vec3(0.035, 0.05, 0.03), t)
-        }
-
-        // Hills along the horizon.
-        let ridge = horizon - 0.07 - 0.05 * sin(u * 9.0) - 0.03 * sin(u * 23.0 + 1.3)
-        if v > ridge && v < horizon + 0.02 {
-            c = Vec3(0.05, 0.075, 0.06)
-        }
-
-        // The sun and its halo.
-        let dx = (u - sunX) * aspect, dy = v - 0.2
-        let d = (dx * dx + dy * dy).squareRoot()
-        if d < 0.045 {
-            c = Vec3(14, 12.5, 10)
-        } else {
-            let halo = Float(exp(-d * 9) * 1.4)
-            c += Vec3(1.0, 0.8, 0.55) * halo
-        }
-
-        // Colour chart and grey ramp along the bottom.
-        if v > 0.8 && v < 0.88 && u > 0.1 && u < 0.9 {
-            let patches: [Vec3] = [
-                Vec3(0.45, 0.06, 0.05), Vec3(0.5, 0.3, 0.04), Vec3(0.55, 0.5, 0.06), Vec3(0.08, 0.35, 0.09),
-                Vec3(0.05, 0.3, 0.45), Vec3(0.05, 0.08, 0.4), Vec3(0.3, 0.07, 0.35), Vec3(0.4, 0.24, 0.18),
-            ]
-            let index = min(Int((u - 0.1) / 0.8 * Double(patches.count)), patches.count - 1)
-            c = patches[index]
-        }
-        if v > 0.9 && v < 0.97 && u > 0.1 && u < 0.9 {
-            let steps = 12.0
-            let step = floor((u - 0.1) / 0.8 * steps)
-            // From three stops under mid grey to two and a half over.
-            c = Vec3(repeating: Float(0.18 * pow(2.0, -3.0 + step * 0.5)))
-        }
-        return c
-    }
-}
+typealias Scene = SampleScene
 
 func srgbEncode(_ x: Float) -> Float {
     let v = min(max(x, 0), 1)
@@ -334,9 +280,12 @@ do {
     try writePhoto(Scene(width: 1500, height: 1000), to: photo)
     try writeWideChart(width: 1600, height: 900, to: chart)
     try writeMovie(Scene(width: 1280, height: 720), frames: 72, fps: 24, to: movie)
+    let raw = folder.appendingPathComponent("sample-d300.nef")
+    try Scene(width: 1500, height: 1000).nikonRaw(pictureControl: .vivid).write(to: raw)
     print(photo.path)
     print(movie.path)
     print(chart.path)
+    print(raw.path)
 } catch {
     FileHandle.standardError.write(Data("evs-sample: \(error.localizedDescription)\n".utf8))
     exit(1)
