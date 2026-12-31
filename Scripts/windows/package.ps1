@@ -21,6 +21,9 @@ $app = Join-Path $Out 'EVS Color'
 if (Test-Path $app) { Remove-Item -Recurse -Force $app }
 New-Item -ItemType Directory -Force -Path $app | Out-Null
 Copy-Item $built (Join-Path $app 'EVS Color.exe')
+# The window's icon, which the app looks for beside itself.
+$icon = Join-Path $PSScriptRoot '..\..\Packaging\AppIcon.png'
+if (Test-Path $icon) { Copy-Item $icon (Join-Path $app 'Icon.png') }
 
 # Swift's runtime: the libraries the program was built against, from where the
 # toolchain keeps them.

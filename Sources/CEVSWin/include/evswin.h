@@ -180,6 +180,9 @@ void evs_window_wake(EVSWindow *window);
 void evs_window_origin(EVSWindow *window, int *x, int *y);
 // Shows the pointer that says "wait" over the window, or the usual one again.
 void evs_window_set_busy(EVSWindow *window, int busy);
+// Gives the window, and with it the taskbar, a picture file as its icon. `path` is
+// UTF-16. Without the file the window keeps Windows' own icon.
+void evs_window_set_icon(EVSWindow *window, const uint16_t *path);
 // The whole of the screen the window is on, without title or menu bar, and back to the
 // window it was. The shortcuts of the menu go on working.
 void evs_window_set_fullscreen(EVSWindow *window, int fullScreen);

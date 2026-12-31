@@ -118,6 +118,11 @@ final class Window {
         evs_window_set_busy(pointer, busy ? 1 : 0)
     }
 
+    /// The window's icon, and the taskbar's, from a picture file.
+    func setIcon(_ file: URL) {
+        evs_window_set_icon(pointer, wide(file.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? file.path))
+    }
+
     /// The whole screen without title or menu bar, or the window it was.
     func setFullScreen(_ fullScreen: Bool) {
         evs_window_set_fullscreen(pointer, fullScreen ? 1 : 0)

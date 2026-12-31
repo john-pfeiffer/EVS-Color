@@ -720,6 +720,88 @@ void evs_window_origin(EVSWindow *window, int *x, int *y) {
     if (y) *y = at.y;
 }
 
+/// An icon of `side` pixels from a picture file, or NULL.
+static HICON iconFrom(const uint16_t *path, int side) {
+    EVSImage image = {};
+    if (!evs_image_load_small(path, side, &image, nullptr, 0) || !image.pixels || image.width < 1 || image.height < 1) {
+        evs_image_free(&image);
+        return nullptr;
+    }
+    BITMAPV5HEADER header = {};
+    header.bV5Size = sizeof(header);
+    header.bV5Width = image.width;
+    // Rows from the top.
+    header.bV5Height = -image.height;
+    header.bV5Planes = 1;
+    header.bV5BitCount = 32;
+    header.bV5Compression = BI_BITFIELDS;
+    header.bV5RedMask = 0x00FF0000;
+    header.bV5GreenMask = 0x0000FF00;
+    header.bV5BlueMask = 0x000000FF;
+    header.bV5AlphaMask = 0xFF000000;
+    void *bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HBITMAP colour = CreateDIBSection(screen, (BITMAPINFO *)&header, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screen);
+    HICON icon = nullptr;
+    if (colour && bits) {
+        uint8_t *to = (uint8_t *)bits;
+        size_t count = (size_t)image.width * (size_t)image.height;
+        for (size_t i = 0; i < count; i++) {
+            uint8_t r, g, b, a;
+            if (image.bits == 16) {
+                const uint16_t *from = (const uint16_t *)image.pixels + i * 4;
+                r = (uint8_t)(from[0] >> 8);
+                g = (uint8_t)(from[1] >> 8);
+                b = (uint8_t)(from[2] >> 8);
+                a = (uint8_t)(from[3] >> 8);
+            } else {
+                const uint8_t *from = (const uint8_t *)image.pixels + i * 4;
+                r = from[0];
+                g = from[1];
+                b = from[2];
+                a = from[3];
+            }
+            to[i * 4] = b;
+            to[i * 4 + 1] = g;
+            to[i * 4 + 2] = r;
+            to[i * 4 + 3] = a;
+        }
+        HBITMAP mask = CreateBitmap(image.width, image.height, 1, 1, nullptr);
+        ICONINFO parts = {};
+        parts.fIcon = TRUE;
+        parts.hbmColor = colour;
+        parts.hbmMask = mask;
+        icon = mask ? CreateIconIndirect(&parts) : nullptr;
+        if (mask) {
+            DeleteObject(mask);
+        }
+    }
+    if (colour) {
+        DeleteObject(colour);
+    }
+    evs_image_free(&image);
+    return icon;
+}
+
+void evs_window_set_icon(EVSWindow *window, const uint16_t *path) {
+    if (!window || !window->hwnd || !path) {
+        return;
+    }
+    // The small one is for the title bar; the taskbar and Alt+Tab take the large one
+    // and bring it to their size, so it has pixels to spare.
+    int small = GetSystemMetrics(SM_CXSMICON);
+    int large = GetSystemMetrics(SM_CXICON) * 2;
+    HICON forTitle = iconFrom(path, small > 0 ? small : 16);
+    HICON forTaskbar = iconFrom(path, large > 0 ? (large < 256 ? large : 256) : 64);
+    if (forTitle) {
+        SendMessageW(window->hwnd, WM_SETICON, ICON_SMALL, (LPARAM)forTitle);
+    }
+    if (forTaskbar) {
+        SendMessageW(window->hwnd, WM_SETICON, ICON_BIG, (LPARAM)forTaskbar);
+    }
+}
+
 void evs_window_set_busy(EVSWindow *window, int busy) {
     if (window) {
         window->busy = busy != 0;
@@ -1416,6 +1498,7 @@ void evs_window_origin(EVSWindow *, int *x, int *y) {
     if (y) *y = 0;
 }
 void evs_window_set_busy(EVSWindow *, int) {}
+void evs_window_set_icon(EVSWindow *, const uint16_t *) {}
 void evs_window_set_fullscreen(EVSWindow *, int) {}
 int evs_window_next_event(EVSWindow *, EVSEvent *event, int) {
     if (event) {

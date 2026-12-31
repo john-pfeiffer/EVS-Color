@@ -73,6 +73,13 @@ final class App {
     init(device: GPUDevice, library: Library) throws {
         model = try Model(device: device, library: library)
         window = try Window(device: device, title: "EVS Color", width: 1280, height: 800, minWidth: 900, minHeight: 600)
+        // The icon lies beside the program, where the package puts it.
+        if let program = Bundle.main.executableURL {
+            let icon = program.deletingLastPathComponent().appendingPathComponent("Icon.png")
+            if FileManager.default.fileExists(atPath: icon.path) {
+                window.setIcon(icon)
+            }
+        }
         ui = UI(window: window)
         viewer = Viewer(model: model)
         model.wake = { [window] in window.wake() }
