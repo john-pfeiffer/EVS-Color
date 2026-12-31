@@ -12,7 +12,8 @@ It needs a Mac running macOS 14 or later. The downloadable build is for Apple Si
 and is built and tested on macOS 15 and 26.
 
 There is also a [Windows version](#the-windows-version), built on the same colour
-core. It grades photos and Nikon D300 raw files; video is not in it yet.
+core. It grades video, photos and Nikon D300 raw files, and has so far only run on
+GitHub's test machines.
 
 ## Getting the app
 
@@ -200,33 +201,60 @@ so the first time Windows may say it protected your PC: choose **More info**, th
 
 What it does today:
 
+- **Video**: MOV, MP4 and MKV clips, among them the 10-bit HEVC that the X-T4 and the
+  GoPro record. Play and pause (Space), frame by frame (← and →), a timeline to drag,
+  sound, and the lens a GoPro clip was shot with straightened as it opens.
 - **Photos**: JPEG, PNG, TIFF, BMP and, where Windows has the codec, HEIC and WebP.
 - **Nikon D300 raw files**, developed by the app itself with the Picture Controls,
   exactly as described above, and the Picture Controls as LUTs in the LUT library.
 - **The Grade page**: input profile, conversion LUT, Picture Control or gamut, lens
   straightening, light, colour, the colour mixer, the colour wheels and a look LUT.
-- **The Effects page**, with every effect that applies to a single picture, and the
-  **Masks page**, with the outline and handles on the picture.
+- **The Effects page**, with every effect, Echo and Camera shake for clips among
+  them, and the **speed ramp** with its markers over the timeline (I and O set them)
+  and sound that slows down and speeds up with the picture. The **Masks page**, with
+  the outline and handles on the picture.
 - Presets, Undo and Redo, copying a grade to other files, showing the original
-  (hold `\` or Ctrl+B), a histogram, focus mode (F11), and export as JPEG, TIFF (16
-  bits) or PNG.
+  (hold `\` or Ctrl+B), a histogram and focus mode (F11).
+- **Export**: photos as JPEG, TIFF (16 bits) or PNG; clips as H.264, 10-bit HEVC or
+  Apple ProRes 422 HQ, in a .mov or .mp4 file, upright in Rec.709 with their sound.
 - Grades, presets and LUTs are kept under `AppData\Local\EVS Color` in your user
   folder.
 
+Video is read and written with [FFmpeg](https://ffmpeg.org), whose libraries lie
+beside the program (the `av…` and `sw…` files). They are built without its GPL parts
+and are used under the LGPL, version 2.1 or later; the licences of FFmpeg and of what
+it is built with are in the `Licenses` folder of the download. FFmpeg reads the clips
+itself, so Windows needs no HEVC add-on from the Store.
+
+Which formats a PC can export depends on its encoders, and the export panel offers
+only those it finds:
+
+- **Apple ProRes 422 HQ** is always there.
+- **H.264** is written by Windows' own encoder, or by the graphics card's.
+- **10-bit HEVC** takes a graphics card that encodes it: NVIDIA (NVENC), AMD (AMF) or
+  Intel (Quick Sync). Without one, choose ProRes to keep ten bits.
+
 What it does not do yet:
 
-- **Video.** Clips are not opened, so there is no playback, transport, speed change
-  or video export, and the effects that need frames in a row (Echo, Camera shake) are
-  marked *Video only*.
+- Clips are decoded by the processor, not the graphics card. Full HD plays smoothly on
+  any recent PC; 4K at 60 frames a second and the GoPro's 5.3K may drop frames while
+  playing. Export is not affected: it takes every frame.
+- Dragging the timeline of a long-GOP clip (most camera files) decodes from the last
+  key frame to the frame under the pointer, so it follows more slowly than on the Mac.
+- An exported clip's sound is written anew as AAC; on the Mac it is copied as it was.
 - Colour profiles embedded in photos are not read: a picture is taken as sRGB.
 - Export does not carry the camera's metadata over, and cannot write HEIC.
 
-It has only ever run on GitHub's Windows machines, which draw with Windows' software
-renderer: every push builds it there, runs the same pixel-by-pixel tests against the
-CPU reference as on the Mac, and works the packaged app with real mouse and keyboard
-input through opening a raw file, choosing a Picture Control, sliders, Undo, colour
-wheels, effects, a mask, focus mode, export and presets. It has not yet been tried on
-a PC with a real graphics card and screen.
+It has only ever run on GitHub's Windows machines. Every push builds it there, runs
+the same pixel-by-pixel tests against the CPU reference as on the Mac, reads and
+writes test clips, and works the packaged app with real mouse and keyboard input:
+opening a raw file, choosing a Picture Control, sliders, Undo, colour wheels, effects,
+a mask, focus mode, export and presets, then playing a clip, stepping and jumping in
+it, switching on Echo and a speed ramp, and exporting it as a movie that is read back.
+Those machines draw with Windows' software renderer and have no sound output and no
+graphics card, so three things have never run anywhere: **sound coming out of a PC**,
+**10-bit HEVC export**, and **the whole app on a real graphics card and screen**. They
+need a first try on your PC.
 
 ## Straightening GoPro footage
 
@@ -332,9 +360,10 @@ One Swift package, no Xcode project:
 | `evs-ref` | A command-line tool that grades a PPM image or a Nikon D300 raw file through the CPU reference, and writes the Picture Controls as `.cube` files. |
 | `evs-sample` | Writes a sample photo, a short F-Log clip with audio, a chart of lines bent by a wide lens and a scene as a Nikon D300 raw file, for trying the app without camera files. |
 | `evs-pointer` | Sends real mouse moves, clicks and drags, so the GitHub build can exercise the interface. |
-| `CEVSWin` | Windows only: Direct3D 11, the Windows Imaging Component, and the window (Win32, Direct2D, DirectWrite) behind a small C interface. Elsewhere it compiles to stubs, so the rest builds on Linux. |
+| `CEVSWin` | Windows only: Direct3D 11, the Windows Imaging Component, sound output (WASAPI) and the window (Win32, Direct2D, DirectWrite) behind a small C interface. Elsewhere it compiles to stubs, so the rest builds on Linux. |
+| `CEVSMedia`, `EVSMedia` | Windows and Linux: reading and writing video with FFmpeg's libraries behind a small C interface, and its Swift face. Without FFmpeg (the environment variable `EVS_FFMPEG` not set) it compiles to stubs and the app has no video. |
 | `EVSColorD3D` | The Windows renderer. It takes the Metal shader sources from the core and rewrites them as HLSL, so there is one set of shaders. |
-| `EVSColorWin` | The Windows app: its own small toolkit drawn with Direct2D, following the same theme values as the Mac app. |
+| `EVSColorWin` | The Windows app: its own small toolkit drawn with Direct2D, following the same theme values as the Mac app, the player, and video export. |
 
 ```bash
 swift test
@@ -345,11 +374,16 @@ output with the CPU reference pixel by pixel and round-trip real video encodes. 
 Windows it includes the same comparison for the Direct3D renderer.
 
 The Windows app is built with Swift for Windows (swift.org), which needs Visual
-Studio's C++ tools:
+Studio's C++ tools. For video it needs FFmpeg's libraries, which
+`Scripts/windows/ffmpeg.ps1` builds with vcpkg under the LGPL; it says what to set
+`EVS_FFMPEG` to. Then:
 
 ```bash
 swift build --product EVSColorWin
 ```
+
+On Linux, `EVS_FFMPEG=system swift test` runs the video tests against the
+distribution's FFmpeg.
 
 `Scripts/windows/package.ps1 -Out <folder>` makes the folder that is offered as a
 download, and `Scripts/windows/drive.ps1` is what works the app with pointer and

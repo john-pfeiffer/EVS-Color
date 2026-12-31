@@ -1,4 +1,4 @@
-# Works the Windows app through its interface, as a person would: starts it with two
+# Works the Windows app through its interface, as a person would: starts it with its
 # sample files, clicks and drags with the real pointer, types with the real keyboard,
 # and takes pictures of the screen on the way. What it finds it says as notices for the
 # build's summary; anything that is not as it should be makes it end with an error.
@@ -149,7 +149,8 @@ function Key([byte]$key, [byte[]]$with = @()) {
     Start-Sleep -Milliseconds 200
 }
 
-$VK = @{ Enter = 0x0D; Escape = 0x1B; Down = 0x28; Control = 0x11; Shift = 0x10; Alt = 0x12; Z = 0x5A; F4 = 0x73; F11 = 0x7A; Backslash = 0xDC }
+$VK = @{ Enter = 0x0D; Escape = 0x1B; Down = 0x28; Control = 0x11; Shift = 0x10; Alt = 0x12; Z = 0x5A; F4 = 0x73; F11 = 0x7A; Backslash = 0xDC
+         Space = 0x20; Left = 0x25; Right = 0x27; I = 0x49; O = 0x4F }
 
 $shots = 0
 function Shot([string]$name) {
@@ -181,20 +182,53 @@ function Saved-Grade([string]$file) {
 & $App --samples $samples | Out-Null
 $raw = Join-Path $samples 'sample-d300.nef'
 $photo = Join-Path $samples 'sample-photo.png'
-Wait-Until { (Test-Path $raw) -and (Test-Path $photo) } 'the sample files to be written' 60 | Out-Null
+$clip = Join-Path $samples 'sample-clip.mov'
+Wait-Until { (Test-Path $raw) -and (Test-Path $photo) } 'the sample files to be written' 120 | Out-Null
 Expect ((Test-Path $raw) -and (Test-Path $photo)) 'the app wrote its sample files'
+# A build without FFmpeg has no video, and says so; the one that is given out has it.
+$hasVideo = Test-Path $clip
+Expect $hasVideo 'the app wrote its sample clip: this build has video'
+
+# What a movie holds, as the app itself reads it.
+function Describe([string]$movie) {
+    $into = Join-Path $work ('described-' + [IO.Path]::GetFileNameWithoutExtension($movie) + '.txt')
+    Remove-Item $into -ErrorAction SilentlyContinue
+    & $App --describe $movie $into | Out-Null
+    Wait-Until { Test-Path $into } "the description of $([IO.Path]::GetFileName($movie))" 120 | Out-Null
+    $found = @{}
+    if (Test-Path $into) {
+        foreach ($line in Get-Content $into) {
+            $space = $line.IndexOf(' ')
+            if ($space -gt 0) { $found[$line.Substring(0, $space)] = $line.Substring($space + 1) }
+        }
+    }
+    return $found
+}
+
+if ($hasVideo) {
+    # Playing without a window first: what the player does, in numbers.
+    $played = Join-Path $work 'played.txt'
+    & $App --play $clip $played | Out-Null
+    Wait-Until { Test-Path $played } 'the player to play the sample clip' 120 | Out-Null
+    $report = if (Test-Path $played) { (Get-Content $played) -join '; ' } else { 'nothing' }
+    Expect ($report -match 'played \d+ frames' -and $report -notmatch 'problem' -and $report -match 'played to the end True') `
+        "the player plays the sample clip without a window ($report)"
+    Note 'Windows player' $report
+}
 
 $env:EVS_LIBRARY = $library
 $env:EVS_UI_MAP = $map
 $env:EVS_LOG = $log
-$process = Start-Process -FilePath $App -ArgumentList "`"$raw`"", "`"$photo`"" -PassThru
+$opened = @("`"$raw`"", "`"$photo`"")
+if ($hasVideo) { $opened += "`"$clip`"" }
+$process = Start-Process -FilePath $App -ArgumentList $opened -PassThru
 try {
     if (-not (Wait-Until { Test-Path $map } 'the app to open its window' 90)) { throw 'the app did not start' }
     Settle 120
     Shot 'raw-opened'
     $state = (Read-Map).State
     Expect ($state['selected'] -eq 'sample-d300.nef') "the raw file is on show (the app says: $($state['selected']))"
-    Expect ($state['files'] -eq '2') "both files are in the list (the app says: $($state['files']))"
+    Expect ($state['files'] -eq "$($opened.Count)") "all the files are in the list (the app says: $($state['files']))"
     Note 'Windows app' "opened $($state['files']) files; drawing the picture took $($state['render']) s; $(Get-Content $log -TotalCount 1)"
 
     # A click on the picture brings the window to the front, whatever started it.
@@ -331,6 +365,94 @@ try {
     Expect ($size -gt 20000) "the export through the interface wrote exported.jpg, $size bytes"
     Note 'Windows app: export through the interface' "exported.jpg written, $size bytes; the app says: $((Read-Map).State['toast'])"
     Shot 'exported'
+
+    # --- A clip ----------------------------------------------------------------------
+    if ($hasVideo) {
+        Click 'file.sample-clip.mov' 0.5 0.3
+        Settle
+        $state = (Read-Map).State
+        Expect ($state['selected'] -eq 'sample-clip.mov' -and $state['video'] -eq '1') "a click in the list shows the clip (the app says: $($state['selected']))"
+        Expect ([double]$state['duration'] -gt 3.9 -and [double]$state['frame-time'] -eq 0) `
+            "the clip is $($state['duration']) s long and shows its first frame (at $($state['frame-time']))"
+        Shot 'clip'
+
+        # Space plays, and the time runs; Space again stops it on a frame.
+        Click 'viewer' 0.5 0.5
+        Key $VK.Space
+        Start-Sleep -Milliseconds 900
+        $running = (Read-Map).State
+        Shot 'clip-playing'
+        Key $VK.Space
+        Settle
+        $stopped = (Read-Map).State
+        Expect ($running['playing'] -eq '1' -and [double]$running['time'] -gt 0.3) "Space plays the clip (after a second it is at $($running['time']))"
+        Expect ($stopped['playing'] -eq '0' -and [double]$stopped['frame-time'] -gt 0.3) "Space stops it, on the frame at $($stopped['frame-time'])"
+
+        # A click on the timeline goes there; the arrows step a frame at a time.
+        Click 'transport.scrub' 0.5
+        Settle
+        $middle = [double](Read-Map).State['frame-time']
+        Expect ([math]::Abs($middle - 2.0) -lt 0.15) "a click in the middle of the timeline shows the frame at $middle"
+        Key $VK.Right
+        Settle
+        $next = [double](Read-Map).State['frame-time']
+        Key $VK.Left
+        Settle
+        $back = [double](Read-Map).State['frame-time']
+        Expect ([math]::Abs($next - $middle - 1 / 24) -lt 0.002 -and [math]::Abs($back - $middle) -lt 0.002) `
+            "the right arrow steps to the frame at $next and the left arrow back to $back"
+        Click 'transport.forward'
+        Settle
+        Expect ([math]::Abs([double](Read-Map).State['frame-time'] - $next) -lt 0.002) 'the button for the next frame does the same'
+        Note 'Windows app: a clip' "plays with Space (at $($running['time']) s after a second), stops on a frame, jumps to $middle on the timeline, steps to $next and back to $back"
+
+        # Echo and a change of speed are for clips only.
+        Click 'tab.Effects'
+        Settle
+        Click 'echo.on'
+        Settle
+        Shot 'clip-echo'
+        Reveal 'speed.on' 20
+        Click 'speed.on'
+        Settle
+        Start-Sleep -Seconds 2
+        $grade = Saved-Grade 'sample-clip.mov'
+        Expect ($grade.echo.amount -gt 0) "the switch turned Echo on ($($grade.echo.amount))"
+        Expect ($grade.speed.enabled -eq $true -and $grade.speed.end -gt $grade.speed.start) `
+            "the switch gave the clip a stretch that changes speed, from $($grade.speed.start) to $($grade.speed.end)"
+        Expect ($null -ne (Read-Map).Boxes['speed.marker.start']) 'the stretch has its markers over the timeline'
+        Shot 'clip-speed'
+
+        # Written as a movie, through the panel and Windows' own dialog.
+        Click 'export'
+        Settle
+        Expect ((Read-Map).State['panel'] -eq 'export') 'the Export button opens the export panel for the clip'
+        Shot 'clip-export-panel'
+        Click 'export.go'
+        Start-Sleep -Seconds 3
+        $movie = Join-Path $work 'exported-clip'
+        [System.Windows.Forms.SendKeys]::SendWait($movie)
+        Start-Sleep -Milliseconds 500
+        Key $VK.Enter
+        Start-Sleep -Milliseconds 800
+        Shot 'clip-exporting'
+        Wait-Until { (Read-Map).State['panel'] -ne 'exporting' -and @(Get-ChildItem "$movie.*" -ErrorAction SilentlyContinue).Count -gt 0 } `
+            'the movie to be written' 300 | Out-Null
+        Settle
+        $written = @(Get-ChildItem "$movie.*" -ErrorAction SilentlyContinue) | Select-Object -First 1
+        Expect ($null -ne $written) "the export through the interface wrote a movie (the app says: $((Read-Map).State['toast']))"
+        if ($null -ne $written) {
+            $made = Describe $written.FullName
+            # Half speed over a quarter of the clip: the movie is longer than the clip.
+            Expect ($made['size'] -eq '640x360' -and [int]$made['frames'] -gt 100 -and [double]$made['seconds'] -gt 4.2) `
+                "the movie is $($made['size']), $($made['frames']) frames, $($made['seconds']) s: longer than the clip, which slows down in it"
+            Expect ([math]::Abs([double]$made['sound'] - [double]$made['seconds']) -lt 0.2) "its sound is as long as its picture ($($made['sound']) s)"
+            Note 'Windows app: a clip exported through the interface' "$($written.Name), $($written.Length) bytes: $($made['size']), $($made['frames']) frames, $($made['seconds']) s, $($made['codec']) $($made['bits']) bit, sound $($made['sound']) s; $(Get-Content $log | Where-Object { $_ -like 'export:*mov*' -or $_ -like 'export:*mp4*' } | Select-Object -Last 1)"
+        }
+        Shot 'clip-exported'
+        Click 'tab.Grade'
+        Settle
+    }
 
     # --- A preset --------------------------------------------------------------------
     Click 'presets'

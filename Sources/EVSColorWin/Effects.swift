@@ -18,8 +18,19 @@ extension App {
             gradeSlider(&column, "blur.angle", "Angle", \.blur.angle, range: -90...90, enabled: !hasCenter)
             note(&column, hasCenter ? "Drag the ring on the picture to move the centre" : "Streaks along one line")
         }
-        effect(&column, "echo", "Echo", \.echo, unavailable: videoOnly, enabled: enabled) { _ in }
-        effect(&column, "shake", "Camera shake", \.shake, unavailable: videoOnly, enabled: enabled) { _ in }
+        effect(&column, "echo", "Echo", \.echo, unavailable: videoOnly, enabled: enabled) { column in
+            amount(&column, "echo", \.echo)
+            gradeSlider(&column, "echo.spacing", "Spacing", \.echo.spacing, range: 0...100, standard: EchoSettings.starting.spacing)
+            gradeSlider(&column, "echo.copies", "Copies", \.echo.copies, range: 1...Double(EchoSettings.maxCopies),
+                        standard: EchoSettings.starting.copies)
+        }
+        effect(&column, "shake", "Camera shake", \.shake, unavailable: videoOnly, enabled: enabled) { column in
+            style(&column, "shake.style", ShakeStyle.allCases, \.shake.style, title: \.displayName)
+            amount(&column, "shake", \.shake)
+            gradeSlider(&column, "shake.speed", "Speed", \.shake.speed, range: 0...100, standard: ShakeSettings.starting.speed)
+            note(&column, "Zooms in just enough to hide the edges")
+        }
+        speedSection(&column, enabled: enabled)
         effect(&column, "glow", "Glow", \.glow, enabled: enabled) { column in
             amount(&column, "glow", \.glow)
             gradeSlider(&column, "glow.threshold", "Threshold", \.glow.threshold, range: 0...100, standard: 60)

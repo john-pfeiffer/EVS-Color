@@ -169,7 +169,18 @@ static void copyTag(AVDictionary *from, const char *key, char *to, size_t size) 
     }
 }
 
+// The libraries say what goes wrong, and keep what they merely notice to themselves:
+// an app with a window has nowhere to put it.
+static void quiet() {
+    static bool done = false;
+    if (!done) {
+        done = true;
+        av_log_set_level(AV_LOG_ERROR);
+    }
+}
+
 EVSMovie *evs_movie_open(const char *path, char *message, int messageSize) {
+    quiet();
     say(message, messageSize, "");
     if (!path) {
         return nullptr;
@@ -774,7 +785,12 @@ static AVCodecContext *openEncoder(int codec, int width, int height, AVRational 
 }
 
 int evs_writer_available(int codec, int width, int height) {
+    quiet();
+    // An encoder that is not there says so at length; the answer is all that is wanted.
+    int level = av_log_get_level();
+    av_log_set_level(AV_LOG_QUIET);
     AVCodecContext *context = openEncoder(codec, width & ~1, height & ~1, AVRational{ 30, 1 }, 8000000, true, nullptr, 0);
+    av_log_set_level(level);
     if (!context) {
         return 0;
     }

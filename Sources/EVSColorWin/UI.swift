@@ -200,22 +200,24 @@ final class UI {
         window.line(cx, cy + 2, cx + 3.5, cy - 1.5, width: 1.3, color)
     }
 
-    /// A row of choices of which one is on. The one clicked, if any.
-    func segmented(_ id: String, _ titles: [String], selected: Int, _ b: Box) -> Int? {
+    /// A row of choices of which one is on. The one clicked, if any. Not enabled, it
+    /// still shows what is in use.
+    func segmented(_ id: String, _ titles: [String], selected: Int, _ b: Box, enabled: Bool = true) -> Int? {
         window.fill(b, radius: Theme.radiusControl, Theme.surface)
-        let w = (b.w - 4) / Float(titles.count)
+        let w = (b.w - 4) / Float(max(titles.count, 1))
         var chosen: Int?
         for (i, title) in titles.enumerated() {
             let cell = Box(x: b.x + 2 + Float(i) * w, y: b.y + 2, w: w, h: b.h - 4)
             let name = "\(id).\(title)"
-            let hot = isHot(name, cell)
+            let hot = enabled && isHot(name, cell)
             if i == selected {
-                window.fill(cell, radius: Theme.radiusInner, Theme.active)
+                window.fill(cell, radius: Theme.radiusInner, enabled ? Theme.active : Theme.surfaceBright)
             } else if hot {
                 window.fill(cell, radius: Theme.radiusInner, Theme.hover)
             }
-            window.text(title, in: cell, size: 12, weight: Theme.medium, align: .center, i == selected ? Theme.onActive : Theme.textSecondary)
-            if clicked(name, cell, enabled: true), i != selected {
+            window.text(title, in: cell, size: 12, weight: Theme.medium, align: .center,
+                        !enabled ? Theme.textDisabled : i == selected ? Theme.onActive : Theme.textSecondary)
+            if clicked(name, cell, enabled: enabled), i != selected {
                 chosen = i
             }
         }
@@ -226,7 +228,8 @@ final class UI {
 
     /// A slider on a line. Returns the value it was dragged to. A double click puts it
     /// back to `standard`, from where the line is filled.
-    func slider(_ id: String, _ b: Box, value: Double, range: ClosedRange<Double>, standard: Double, enabled: Bool = true) -> Double? {
+    func slider(_ id: String, _ b: Box, value: Double, range: ClosedRange<Double>, standard: Double, enabled: Bool = true,
+                resets: Bool = true) -> Double? {
         note(id, b)
         let knob: Float = 6
         let left = b.x + knob, right = b.maxX - knob
@@ -240,7 +243,7 @@ final class UI {
         if enabled, pressed, isOver(b), active == nil {
             active = id
             dragBegan = true
-            if doubleClick {
+            if doubleClick, resets {
                 result = standard
             } else {
                 // Taking hold of the knob keeps it where it is under the pointer; a
@@ -253,7 +256,7 @@ final class UI {
                     result = grabValue
                 }
             }
-        } else if active == id, isDown, !doubleClick {
+        } else if active == id, isDown, !(doubleClick && resets) {
             let v = min(max(grabValue + Double(px - grabX) / span * extent, range.lowerBound), range.upperBound)
             if v != value {
                 result = v

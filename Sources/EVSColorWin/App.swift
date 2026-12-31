@@ -1,6 +1,7 @@
 import CEVSWin
 import EVSColorCore
 import EVSColorD3D
+import EVSMedia
 import Foundation
 
 /// What the menus and shortcuts ask for.
@@ -11,6 +12,7 @@ enum Command: Int {
     case zoomFit, zoomActual, zoomIn, zoomOut
     case showLUTFolder
     case focusMode
+    case playPause, previousFrame, nextFrame, speedStart, speedEnd
 
     /// Presets in a menu are numbered from here on.
     static let presetBase = 1000
@@ -129,6 +131,9 @@ final class App {
         if !later.isEmpty {
             frame()
         }
+        if let note = model.takeExportNote() {
+            log(note)
+        }
         updateMenu()
         // Small pictures for the list, one between any two other things.
         if model.items.contains(where: { !$0.thumbnailTried }) {
@@ -144,6 +149,7 @@ final class App {
     private func handle(_ event: EVSEvent) {
         switch event.kind {
         case EVSEventClose:
+            model.endExportNow()
             model.saveNow()
             window.quit()
         case EVSEventMouseMove:
@@ -184,7 +190,7 @@ final class App {
             guard let scalar = Unicode.Scalar(UInt32(event.code)) else { break }
             if ui.focus != nil {
                 ui.typed.append(Character(scalar))
-            } else if scalar == "\\", panel == nil, model.selectedItem != nil, originalKey == nil {
+            } else if scalar == "\\", !isModal, model.selectedItem != nil, originalKey == nil {
                 // Held, it shows the file before grading.
                 originalKey = lastKey
                 model.showOriginal = true
@@ -226,6 +232,15 @@ final class App {
             }
             return
         }
+        if model.exportJob != nil {
+            // While a movie is written, Escape asks to stop it and nothing else is taken.
+            if code == 27, !repeats {
+                model.cancelExport()
+            }
+            return
+        }
+        let plain = modifiers & (EVS_MODIFIER_CONTROL | EVS_MODIFIER_ALT) == 0
+        let isVideo = model.selectedIsVideo
         switch code {
         case 27 where panel == nil && focus:
             // Escape leaves focus mode, as it leaves a full-screen video anywhere else.
@@ -236,13 +251,44 @@ final class App {
             closePanel()
         case 13 where panel == .export:
             ui.enterPressed = true
-        case 37 where panel == nil:
+        case 0x20 where panel == nil && isVideo && plain:
+            if !repeats {
+                model.togglePlay()
+            }
+        // The arrows step through a clip frame by frame, and through photos file by file.
+        case 37 where panel == nil && plain:
+            if isVideo {
+                model.stepFrame(-1)
+            } else {
+                model.step(-1)
+            }
+        case 39 where panel == nil && plain:
+            if isVideo {
+                model.stepFrame(1)
+            } else {
+                model.step(1)
+            }
+        case 33 where panel == nil:
             model.step(-1)
-        case 39 where panel == nil:
+        case 34 where panel == nil:
             model.step(1)
+        // In and out, as in every editor: the ends of the stretch that changes speed.
+        case 0x49 where panel == nil && isVideo && plain:
+            if !repeats {
+                model.setSpeedMarker(.start)
+            }
+        case 0x4F where panel == nil && isVideo && plain:
+            if !repeats {
+                model.setSpeedMarker(.end)
+            }
         default:
             break
         }
+    }
+
+    /// Something lies over the window that has to be dealt with first.
+    private var isModal: Bool {
+        panel != nil || model.exportJob != nil
     }
 
     private func closePanel() {
@@ -295,6 +341,7 @@ final class App {
         let pastes = has && model.hasClipboard
         let count = model.selection.count
         let onto = count > 1 ? " onto \(count) Files" : ""
+        let video = model.selectedIsVideo && model.player != nil
         var apply = model.presets.enumerated().map { MenuEntry.item($1.name, Command.presetBase + $0, disabled: !has) }
         if apply.isEmpty {
             apply = [.item("No Presets Yet", 0, disabled: true)]
@@ -329,6 +376,14 @@ final class App {
                 .separator,
                 .item("Show &Original\tCtrl+B", Command.showOriginal.rawValue, checked: model.showOriginal, disabled: !has),
             ]),
+            .menu("&Playback", [
+                .item((model.player?.isPlaying ?? false) ? "&Pause\tSpace" : "&Play\tSpace", Command.playPause.rawValue, disabled: !video),
+                .item("&Next Frame\tRight", Command.nextFrame.rawValue, disabled: !video),
+                .item("P&revious Frame\tLeft", Command.previousFrame.rawValue, disabled: !video),
+                .separator,
+                .item("Speed Ramp &Starts Here\tI", Command.speedStart.rawValue, disabled: !video),
+                .item("Speed Ramp &Ends Here\tO", Command.speedEnd.rawValue, disabled: !video),
+            ]),
             .menu("&View", [
                 .item("Zoom to &Fit\tCtrl+0", Command.zoomFit.rawValue, disabled: !viewer.hasImage),
                 .item("&Actual Size\tCtrl+1", Command.zoomActual.rawValue, disabled: !viewer.hasImage),
@@ -344,7 +399,7 @@ final class App {
     private func updateMenu() {
         let signature = [
             model.selectedItem != nil, model.hasClipboard, model.canUndo, model.canRedo, model.canExport, model.showOriginal, viewer.hasImage,
-            focus,
+            focus, model.selectedIsVideo && model.player != nil, model.player?.isPlaying ?? false,
         ].map { $0 ? "1" : "0" }.joined() + "\(model.selection.count)" + model.presets.map(\.name).joined(separator: "\u{1}")
         guard signature != menuSignature else { return }
         menuSignature = signature
@@ -361,7 +416,7 @@ final class App {
         }
         guard let command = Command(rawValue: code) else { return }
         // While a panel is open only it is worked with.
-        guard panel == nil || command == .exit else { return }
+        guard !isModal || command == .exit else { return }
         switch command {
         case .open: openFiles()
         case .importLUT: importLUTs()
@@ -370,8 +425,14 @@ final class App {
                 panel = .export
             }
         case .exit:
+            model.endExportNow()
             model.saveNow()
             window.quit()
+        case .playPause: model.togglePlay()
+        case .previousFrame: model.stepFrame(-1)
+        case .nextFrame: model.stepFrame(1)
+        case .speedStart: model.setSpeedMarker(.start)
+        case .speedEnd: model.setSpeedMarker(.end)
         case .undo: model.undo()
         case .redo: model.redo()
         case .copyGrade: model.copyGrade()
@@ -401,9 +462,12 @@ final class App {
     }
 
     private func openFiles() {
-        let urls = window.openFiles(
-            title: "Open",
-            kinds: "Photos and LUTs|*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp;*.heic;*.webp;*.nef;*.cube|All files|*.*", many: true)
+        let photos = "*.jpg;*.jpeg;*.png;*.tif;*.tiff;*.bmp;*.heic;*.webp;*.nef"
+        let videos = Model.videoExtensions.sorted().map { "*.\($0)" }.joined(separator: ";")
+        let kinds = Media.isAvailable
+            ? "Photos, videos and LUTs|\(photos);\(videos);*.cube|Photos|\(photos)|Videos|\(videos)|All files|*.*"
+            : "Photos and LUTs|\(photos);*.cube|All files|*.*"
+        let urls = window.openFiles(title: "Open", kinds: kinds, many: true)
         if !urls.isEmpty {
             model.addFiles(urls)
         }
@@ -415,7 +479,31 @@ final class App {
         return urls.isEmpty ? [] : model.importLUTs(urls)
     }
 
+    /// Asks where the clip on show is to be written, and starts writing it.
+    private func runVideoExport() {
+        var options = model.videoExport
+        options.codec = model.exportCodec
+        let containers: [VideoExportOptions.Container] = options.codec == .proRes422HQ ? [.mov] : VideoExportOptions.Container.allCases
+        var kind = containers.firstIndex(of: options.effectiveContainer) ?? 0
+        let kinds = containers.map { "\($0 == .mov ? "QuickTime movie" : "MPEG-4 movie")|*.\($0.fileExtension)" }.joined(separator: "|")
+        guard let chosen = window.saveFile(title: "Export", name: model.exportName, kinds: kinds, kind: &kind) else { return }
+        if kind < containers.count, options.codec != .proRes422HQ {
+            model.videoExport.container = containers[kind]
+        }
+        let ending = model.videoExport.effectiveContainer.fileExtension
+        var destination = chosen
+        if destination.pathExtension.lowercased() != ending {
+            destination = destination.appendingPathExtension(ending)
+        }
+        panel = nil
+        model.exportVideo(to: destination)
+    }
+
     private func runExport() {
+        if model.selectedIsVideo {
+            runVideoExport()
+            return
+        }
         let formats = PhotoFormat.writable
         var kind = formats.firstIndex(of: model.photoFormat) ?? 0
         let kinds = formats.map { "\($0.displayName)|*.\($0.fileExtension)" }.joined(separator: "|")
@@ -460,7 +548,8 @@ final class App {
                 inspectorRevealed = false
             }
             let width = inspectorRevealed ? inspector.x : size.width
-            let area = Box(x: 0, y: size.height - App.stripHeight, w: width, h: App.stripHeight)
+            let height = App.stripHeight + (model.selectedIsVideo ? Theme.bar : 0)
+            let area = Box(x: 0, y: size.height - height, w: width, h: height)
             if !held, ui.py >= size.height - 3, ui.px < width {
                 stripRevealed = true
             } else if !held, !area.contains(ui.px, ui.py) {
@@ -470,16 +559,23 @@ final class App {
         let inspectorShown = !focus || inspectorRevealed, stripShown = !focus || stripRevealed
         let bar = Box(x: 0, y: 0, w: inspector.x, h: Theme.bar)
         let strip = Box(x: 0, y: size.height - App.stripHeight, w: inspectorShown ? inspector.x : size.width, h: App.stripHeight)
+        // A clip has its controls between the picture and the list of files.
+        let hasTransport = model.selectedIsVideo && model.player != nil
+        let transport = Box(x: 0, y: strip.y - Theme.bar, w: strip.w, h: hasTransport ? Theme.bar : 0)
+        let bottom = hasTransport ? transport.y : strip.y
         let view = focus ? Box(x: 0, y: 0, w: size.width, h: size.height)
-            : Box(x: 0, y: bar.maxY, w: inspector.x, h: max(strip.y - bar.maxY, 1))
+            : Box(x: 0, y: bar.maxY, w: inspector.x, h: max(bottom - bar.maxY, 1))
         // In focus mode the panels lie over the picture, and what is under them is theirs.
-        let covered = focus && ((inspectorShown && inspector.contains(ui.px, ui.py)) || (stripShown && strip.contains(ui.px, ui.py)))
+        let covered = focus && ((inspectorShown && inspector.contains(ui.px, ui.py))
+            || (stripShown && Box(x: strip.x, y: bottom, w: strip.w, h: size.height - bottom).contains(ui.px, ui.py)))
+        // While a mask is worked on the picture keeps still, whatever shakes it.
+        viewer.holdsStill = editableMask != nil
 
         // A frame that changes the picture is drawn a second time with the new picture
         // and only then shown, so that the picture never lags behind the controls.
         for pass in 0..<2 {
             ui.beginFrame()
-            ui.isBlocked = panel != nil
+            ui.isBlocked = isModal
             let toast = toastBox(in: view)
             if !covered {
                 if !(toast?.contains(ui.px, ui.py) ?? false) {
@@ -500,6 +596,9 @@ final class App {
                 drawBar(bar)
             }
             if stripShown {
+                if hasTransport {
+                    drawTransport(transport)
+                }
                 drawStrip(strip)
             }
             if inspectorShown {
@@ -557,9 +656,11 @@ final class App {
         if let texture {
             window.draw(texture, in: box)
         } else if model.selectedItem == nil {
-            ui.label("Drop photos here", Box(x: box.x, y: box.midY - 44, w: box.w, h: 24), size: 14, weight: Theme.semibold, align: .center,
-                     Theme.textSecondary)
-            ui.label("JPEG, PNG, TIFF and Nikon D300 raw files", Box(x: box.x, y: box.midY - 20, w: box.w, h: 20), align: .center, Theme.textQuiet)
+            let video = Media.isAvailable
+            ui.label(video ? "Drop photos and videos here" : "Drop photos here", Box(x: box.x, y: box.midY - 44, w: box.w, h: 24), size: 14,
+                     weight: Theme.semibold, align: .center, Theme.textSecondary)
+            ui.label(video ? "MOV and MP4 clips, JPEG, PNG, TIFF and Nikon D300 raw files" : "JPEG, PNG, TIFF and Nikon D300 raw files",
+                     Box(x: box.x, y: box.midY - 20, w: box.w, h: 20), align: .center, Theme.textQuiet)
             if ui.button("open", "Open…", Box(x: box.midX - 44, y: box.midY + 12, w: 88, h: Theme.control)) {
                 ui.later.append { [self] in openFiles() }
             }
@@ -568,7 +669,7 @@ final class App {
             let pill = Box(x: box.midX - 70, y: box.midY - 16, w: 140, h: 32)
             window.fill(pill, radius: Theme.radiusSurface, Theme.raised)
             window.frame(pill, radius: Theme.radiusSurface, line: 1, Theme.ring)
-            ui.label("Developing…", pill, align: .center, Theme.textPrimary)
+            ui.label(model.selectedIsVideo ? "Opening…" : "Developing…", pill, align: .center, Theme.textPrimary)
         }
         if model.showOriginal, texture != nil {
             let tag = Box(x: box.x + Theme.x3, y: box.y + Theme.x3, w: 66, h: 22)
@@ -778,11 +879,77 @@ final class App {
 
     // MARK: Panels over the window
 
+    /// A movie is being written: how far it is, and a way to stop it.
+    private func drawExportProgress(_ job: VideoExportJob, size: (width: Float, height: Float, scale: Float)) {
+        window.fill(Box(x: 0, y: 0, w: size.width, h: size.height), Theme.scrim)
+        let w: Float = 380, h: Float = 148
+        let card = Box(x: (size.width - w) / 2, y: (size.height - h) / 2, w: w, h: h)
+        window.fill(card, radius: Theme.radiusSurface, Theme.raised)
+        window.frame(card, radius: Theme.radiusSurface, line: 1, Theme.ringStrong)
+        let inner = card.inset(Theme.x6, Theme.x6)
+        ui.label("Exporting \(job.destination.lastPathComponent)", Box(x: inner.x, y: inner.y, w: inner.w, h: 20), size: 14,
+                 weight: Theme.semibold, Theme.textPrimary)
+        let line = Box(x: inner.x, y: inner.y + 20 + Theme.x4, w: inner.w, h: 4)
+        window.fill(line, radius: 2, Theme.surfaceRaised)
+        let done = Float(min(max(job.progress, 0), 1))
+        if done > 0 {
+            window.fill(Box(x: line.x, y: line.y, w: max(line.w * done, 4), h: line.h), radius: 2, Theme.active)
+        }
+        ui.mark("exporting.progress", line)
+        let buttons = Box(x: inner.x, y: inner.maxY - Theme.control, w: inner.w, h: Theme.control)
+        ui.label("\(Int((job.progress * 100).rounded())) %", Box(x: inner.x, y: buttons.y, w: 80, h: buttons.h), weight: Theme.regular,
+                 Theme.textTertiary)
+        if ui.button("exporting.cancel", "Cancel", Box(x: buttons.maxX - 80, y: buttons.y, w: 80, h: buttons.h)) {
+            model.cancelExport()
+        }
+    }
+
+    /// The choices for writing a clip, in the export panel.
+    private func videoExportOptions(_ inner: Box, from top: Float) {
+        var y = top
+        func field(_ title: String) -> Box {
+            ui.label(title, Box(x: inner.x, y: y, w: Theme.rowLabel, h: Theme.control))
+            let box = Box(x: inner.x + Theme.rowLabel + Theme.x2, y: y, w: inner.w - Theme.rowLabel - Theme.x2, h: Theme.control)
+            y += Theme.control + Theme.x2
+            return box
+        }
+        // Only what this PC can write is offered.
+        let codecs = MovieWriter.Codec.offered.filter { model.canWrite($0) }
+        let codec = model.exportCodec
+        if let chosen = ui.segmented("export.codec", codecs.map(\.shortName), selected: codecs.firstIndex(of: codec) ?? 0, field("Format")) {
+            model.videoExport.codec = codecs[chosen]
+        }
+        // ProRes has one file type and one quality; the two choices stay in place and
+        // show what will be used.
+        let isProRes = codec == .proRes422HQ
+        let containers = VideoExportOptions.Container.allCases
+        var options = model.videoExport
+        options.codec = codec
+        if let chosen = ui.segmented("export.container", containers.map { "." + $0.fileExtension },
+                                     selected: containers.firstIndex(of: options.effectiveContainer) ?? 0, field("File type"), enabled: !isProRes) {
+            model.videoExport.container = containers[chosen]
+        }
+        let qualities = VideoExportOptions.Quality.allCases
+        if let chosen = ui.segmented("export.videoQuality", qualities.map(\.displayName),
+                                     selected: qualities.firstIndex(of: model.videoExport.quality) ?? 0, field("Quality"), enabled: !isProRes) {
+            model.videoExport.quality = qualities[chosen]
+        }
+        let note = isProRes ? "ProRes is always written as a .mov at its own fixed quality. Files are large."
+            : !model.canWrite(.hevc10) ? "Written upright in Rec.709, with its sound. 10-bit HEVC takes a graphics card that encodes it, which this PC lacks."
+            : "The picture is written upright in Rec.709, with its sound."
+        window.text(note, in: Box(x: inner.x, y: y, w: inner.w, h: 34), size: 11, weight: Theme.regular, Theme.textQuiet)
+    }
+
     private func drawPanel(size: (width: Float, height: Float, scale: Float)) {
+        if let job = model.exportJob {
+            drawExportProgress(job, size: size)
+            return
+        }
         guard let panel else { return }
         window.fill(Box(x: 0, y: 0, w: size.width, h: size.height), Theme.scrim)
-        let w: Float = 380
-        let h: Float = panel == .export ? 212 : 164
+        let isVideo = model.selectedIsVideo
+        let w: Float = isVideo && panel == .export ? 420 : 380
+        let h: Float = panel == .export ? (isVideo ? 270 : 212) : 164
         let card = Box(x: (size.width - w) / 2, y: (size.height - h) / 2, w: w, h: h)
         window.fill(card, radius: Theme.radiusSurface, Theme.raised)
         window.frame(card, radius: Theme.radiusSurface, line: 1, Theme.ringStrong)
@@ -790,6 +957,16 @@ final class App {
         var y = inner.y
         let buttons = Box(x: inner.x, y: inner.maxY - Theme.control, w: inner.w, h: Theme.control)
         switch panel {
+        case .export where isVideo:
+            ui.label("Export", Box(x: inner.x, y: y, w: inner.w, h: 20), size: 14, weight: Theme.semibold, Theme.textPrimary)
+            videoExportOptions(inner, from: y + 20 + Theme.x4)
+            if ui.button("export.cancel", "Cancel", Box(x: buttons.maxX - 96 - Theme.x2 - 80, y: buttons.y, w: 80, h: buttons.h)) {
+                closePanel()
+            }
+            if ui.button("export.go", "Export…", Box(x: buttons.maxX - 96, y: buttons.y, w: 96, h: buttons.h), kind: .primary)
+                || ui.enterPressed {
+                ui.later.append { [self] in runExport() }
+            }
         case .export:
             ui.label("Export", Box(x: inner.x, y: y, w: inner.w, h: 20), size: 14, weight: Theme.semibold, Theme.textPrimary)
             y += 20 + Theme.x4
@@ -842,12 +1019,18 @@ final class App {
         let origin = window.origin
         var lines = [
             "@frame \(frames)",
-            "@busy \(model.isLoading || model.items.contains { !$0.thumbnailTried } ? 1 : 0)",
+            "@busy \(model.isLoading || model.items.contains { !$0.thumbnailTried } || (model.player?.isJumping ?? false) ? 1 : 0)",
             "@selected \(model.selectedItem?.name ?? "")",
             "@files \(model.items.count)",
             "@zoom \(viewer.hasImage ? viewer.zoomPercent : 0)",
             "@focus \(focus ? 1 : 0)",
-            "@panel \(panel == nil ? "" : panel == .export ? "export" : "preset")",
+            "@panel \(model.exportJob != nil ? "exporting" : panel == nil ? "" : panel == .export ? "export" : "preset")",
+            "@video \(model.selectedIsVideo && model.player != nil ? 1 : 0)",
+            "@playing \((model.player?.isPlaying ?? false) ? 1 : 0)",
+            "@time \(String(format: "%.4f", model.player?.time ?? 0))",
+            "@frame-time \(String(format: "%.4f", model.frameTime ?? -1))",
+            "@duration \(String(format: "%.4f", model.player?.duration ?? 0))",
+            "@progress \(String(format: "%.3f", model.exportJob?.progress ?? 0))",
             "@toast \(model.toast?.text ?? "")",
             "@render \(String(format: "%.3f", viewer.lastRenderTime))",
         ]

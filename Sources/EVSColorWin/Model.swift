@@ -1,5 +1,6 @@
 import EVSColorCore
 import EVSColorD3D
+import EVSMedia
 import Foundation
 
 /// A saved look. Stored as the Mac app stores it, so a library can be carried over.
@@ -25,6 +26,12 @@ struct MediaItem {
     var isDevelopable = false
     /// The Picture Control the camera was set to when it took a raw file.
     var rawControl: PictureControl?
+    var isVideo = false
+    /// The field of view a GoPro clip was shot in, once the file has been looked at.
+    var recordedLens: GoProLens?
+    var lensTried = false
+    /// How long a clip is, in seconds, once it has been opened.
+    var duration: Double?
     var thumbnail: GPUTexture?
     var thumbnailTried = false
 
@@ -35,6 +42,11 @@ struct MediaItem {
     var memoryKey: String? {
         camera.map { CameraName.memoryKey(camera: $0, raw: isDevelopable) }
     }
+}
+
+/// The two ends of the stretch of a clip that changes speed.
+enum SpeedMarker {
+    case start, end
 }
 
 /// A notice that goes away by itself, with at most one thing to do about it.
@@ -91,6 +103,22 @@ final class Model {
     /// The picture on show, decoded.
     private(set) var photo: LoadedPhoto?
     private(set) var isLoading = false
+    /// The clip on show, and the frame of it that is on the graphics card.
+    private(set) var player: Player?
+    private var frames: VideoTextures?
+    private var earlier: VideoTextures?
+    private var videoSource: FrameSource?
+    /// When the frame on show began, in seconds from the start of the clip.
+    private(set) var frameTime: Double?
+    /// Which frame of the result is on show while the clip changes speed somewhere.
+    private(set) var playedFrame: Double?
+    private var wasPlaying = false
+    private var echoRequest: [Double] = []
+    private(set) var isScrubbing = false
+    /// The movie that is being written, and how it is to be written.
+    private(set) var exportJob: VideoExportJob?
+    private var exportStart = Date()
+    var videoExport = VideoExportOptions()
     /// Counts up whenever what the viewer shows has to be drawn anew.
     private(set) var pictureVersion = 0
     /// Counts up when another picture came on show, which is to fit the window again.
@@ -169,8 +197,12 @@ final class Model {
         selectedIndex.map { items[$0] }
     }
 
-    /// Video is not opened on Windows yet: every file is a photo.
-    var selectedIsVideo: Bool { false }
+    var selectedIsVideo: Bool { selectedItem?.isVideo ?? false }
+
+    /// What the viewer draws: the photo, or the frame of the clip that is on show.
+    var source: FrameSource? {
+        photo?.source ?? (player != nil ? videoSource : nil)
+    }
 
     /// The file on show and those chosen with it.
     var selection: [MediaItem] {
@@ -192,11 +224,12 @@ final class Model {
                 luts.append(url)
                 continue
             }
-            if Model.videoExtensions.contains(kind) {
+            let isVideo = Model.videoExtensions.contains(kind)
+            if isVideo, !Media.isAvailable {
                 videos += 1
                 continue
             }
-            guard Model.photoExtensions.contains(kind) else {
+            guard isVideo || Model.photoExtensions.contains(kind) else {
                 unknown.append(url.lastPathComponent)
                 continue
             }
@@ -205,7 +238,12 @@ final class Model {
                 continue
             }
             var item = MediaItem(url: url)
-            if let file = PhotoLoader.developable(url) {
+            item.isVideo = isVideo
+            if isVideo {
+                // Until the file has said more: some cameras can be told by how they
+                // name their files.
+                item.camera = CameraName.fromFileName(url.deletingPathExtension().lastPathComponent)
+            } else if let file = PhotoLoader.developable(url) {
                 item.isDevelopable = true
                 item.camera = CameraName.display(make: file.make, model: file.model)
                 item.rawControl = file.settings.pictureControl
@@ -221,13 +259,14 @@ final class Model {
             }
         }
         if videos > 0 {
-            problem = ("Videos are not in the Windows version yet",
+            problem = ("This build of EVS Color has no video",
                        videos == 1 ? "The video was not opened. Photos and raw files are." : "The \(videos) videos were not opened. Photos and raw files are.")
         } else if !unknown.isEmpty {
             problem = ("Not a file EVS Color opens", unknown.joined(separator: "\n"))
         }
         let chosen = preferred.flatMap { wanted in items.first { $0.url.standardizedFileURL == wanted.standardizedFileURL }?.id } ?? firstNew
-        if let chosen {
+        // A clip that is being written stays on show until it is done.
+        if let chosen, exportJob == nil {
             select(chosen)
         }
         saveSession()
@@ -295,6 +334,7 @@ final class Model {
         photo = nil
         photoVersion += 1
         isLoading = false
+        closeVideo()
         defer {
             touch()
             saveSession()
@@ -308,7 +348,9 @@ final class Model {
         // decides how it opens.
         let stored = grades[items[index].url.path]
         let develops = items[index].isDevelopable && (stored ?? defaultGrade(for: items[index])).input.profile == .nikonRaw
-        if !develops {
+        if items[index].isVideo {
+            openVideo(index)
+        } else if !develops {
             read(index)
         }
         let item = items[index]
@@ -321,8 +363,247 @@ final class Model {
         grade = opened
         isRestoring = false
         syncLUTs()
+        syncSpeed()
         if develops {
             develop(item)
+        }
+    }
+
+    // MARK: - Video
+
+    /// Opens a clip and starts reading its first frame, and notes what the file says
+    /// about the camera.
+    private func openVideo(_ index: Int) {
+        let item = items[index]
+        do {
+            let wake = wake
+            let opened = try Player(url: item.url) { wake?() }
+            player = opened
+            isLoading = true
+            items[index].duration = opened.duration
+            note(opened.info, at: index)
+        } catch {
+            problem = ("Could not open \(item.name)", "\(error)")
+        }
+    }
+
+    /// What a clip's file says about the camera and its lens.
+    private func note(_ info: MovieInfo, at index: Int) {
+        if let named = CameraName.display(make: info.make, model: info.model) {
+            items[index].camera = named
+        }
+        if !items[index].lensTried {
+            items[index].lensTried = true
+            items[index].recordedLens = GoProFile.lens(of: items[index].url)
+        }
+    }
+
+    private func closeVideo() {
+        if let job = exportJob {
+            job.cancel()
+        }
+        player?.close()
+        player = nil
+        videoSource = nil
+        frameTime = nil
+        playedFrame = nil
+        wasPlaying = false
+        echoRequest = []
+        isScrubbing = false
+        // The largest textures there are: let go of with the clip.
+        frames = nil
+        earlier = nil
+        renderer.forgetEarlierFrames()
+    }
+
+    /// Puts a decoded frame onto the graphics card.
+    private func upload(_ frame: MovieFrame, into textures: VideoTextures, info: MovieInfo) -> FrameSource? {
+        let written = frame.luma.withUnsafeBytes { luma in
+            frame.chroma.withUnsafeBytes { chroma in
+                textures.write(luma: luma, lumaRowBytes: frame.width * 2, width: frame.width, height: frame.height,
+                               chroma: chroma, chromaRowBytes: frame.chromaWidth * 4, chromaWidth: frame.chromaWidth,
+                               chromaHeight: frame.chromaHeight)
+            }
+        }
+        guard written else { return nil }
+        return textures.source(rows: info.rows(bitDepth: frame.bitDepth), chromaOffset: info.chromaOffset,
+                               quarterTurns: info.quarterTurns, primaries: info.primaries)
+    }
+
+    /// Takes the frames whose moment has come from the player and shows the last.
+    private func collectFrames() {
+        guard let player else { return }
+        let arrived = player.advance()
+        if let failed = arrived.problem {
+            isLoading = false
+            problem = ("Could not read \(selectedItem?.name ?? "the clip")", failed)
+        }
+        for frame in arrived.frames {
+            if frame.isShown {
+                let textures = frames ?? VideoTextures(device: device)
+                frames = textures
+                guard let source = upload(frame.frame, into: textures, info: player.info) else {
+                    problem = ("The frame could not be shown", "The graphics card has no room for it.")
+                    continue
+                }
+                let first = videoSource == nil
+                videoSource = source
+                frameTime = frame.frame.time
+                isLoading = false
+                if first {
+                    photoVersion += 1
+                }
+                touch()
+            } else if grade.echo.isOn {
+                // From before the frame on show, for its echoes.
+                let textures = earlier ?? VideoTextures(device: device)
+                earlier = textures
+                if let source = upload(frame.frame, into: textures, info: player.info) {
+                    try? renderer.keep(source, time: frame.frame.time, echo: grade.echo, current: player.time)
+                }
+            }
+        }
+        // Where the clip changes speed, the result has frames of its own: one of the
+        // clip's is shown for several of them, and each is drawn, so that dust and
+        // grain are new on every one.
+        let shown = player.playedFrame
+        if shown != playedFrame {
+            playedFrame = shown
+            touch()
+        }
+        if player.isPlaying != wasPlaying {
+            wasPlaying = player.isPlaying
+            // Once the clip stops, an echo may still be missing frames.
+            if grade.echo.isOn {
+                touch()
+            }
+        }
+        if !arrived.frames.isEmpty || !player.isPlaying {
+            syncEcho()
+        }
+    }
+
+    /// While the clip plays, the frames an echo shows are the ones just played. When it
+    /// stands still somewhere new they are read from the file, and the picture is
+    /// drawn again with them.
+    private func syncEcho() {
+        let echo = grade.echo
+        guard let player, echo.isOn, !showOriginal, !player.isPlaying, !isScrubbing, !player.isJumping, let frameTime,
+              renderer.needsEarlierFrames(for: echo, at: frameTime, frameDuration: player.info.frameDuration) else {
+            if !grade.echo.isOn {
+                echoRequest = []
+            }
+            return
+        }
+        // Not twice for the same frames: a clip may simply not have them.
+        let moments = FramePlan.echoTimes(echo, at: frameTime)
+        guard moments != echoRequest else { return }
+        echoRequest = moments
+        player.readEarlierFrames(over: echo.interval * Double(echo.copyCount) + player.info.frameDuration)
+    }
+
+    func togglePlay() {
+        guard let player, exportJob == nil else { return }
+        player.togglePlay()
+        wasPlaying = player.isPlaying
+        touch()
+    }
+
+    /// One frame on or back.
+    func stepFrame(_ by: Int) {
+        guard let player, exportJob == nil else { return }
+        player.step(by)
+        wasPlaying = false
+    }
+
+    func seek(to seconds: Double) {
+        guard exportJob == nil else { return }
+        player?.seek(to: seconds)
+    }
+
+    func beginScrub() {
+        guard let player, !isScrubbing else { return }
+        isScrubbing = true
+        player.beginScrub()
+    }
+
+    func endScrub() {
+        guard let player, isScrubbing else { return }
+        isScrubbing = false
+        player.endScrub()
+        wasPlaying = player.isPlaying
+        syncEcho()
+    }
+
+    // MARK: - Speed
+
+    /// The shortest stretch of a clip that can change speed, in seconds.
+    static let shortestStretch = 0.1
+
+    /// The clip's change of speed worked out for its length, or nil when it plays as shot.
+    var speedRamp: SpeedRamp? {
+        player?.speedRamp
+    }
+
+    /// Tells the player how the clip's speed changes.
+    private func syncSpeed() {
+        guard let player else { return }
+        let ramp = SpeedRamp(grade.speed, duration: player.duration)
+        if player.speedRamp != ramp {
+            player.speedRamp = ramp
+        }
+    }
+
+    /// Switches the change of speed on or off. Switched on without a stretch to work on,
+    /// it gets one: a quarter of the clip, from where the clip is now.
+    func setSpeedOn(_ on: Bool) {
+        guard let player else { return }
+        let length = player.duration, now = player.time
+        change { g in
+            g.speed.enabled = on
+            guard on, length > 0 else { return }
+            if g.speed.stops == 0 {
+                g.speed.stops = SpeedSettings().stops
+            }
+            if g.speed.end - g.speed.start < min(Model.shortestStretch, length) || g.speed.start >= length {
+                let usual = min(max(length / 4, 1), length)
+                g.speed.start = min(max(now, 0), length - usual)
+                g.speed.end = g.speed.start + usual
+            }
+        }
+    }
+
+    /// Moves one end of the stretch that changes speed: to where the clip is now, unless a
+    /// time is given. A marker that is being dragged stops short of the other one; set
+    /// any other way it takes the other along, and switches the change of speed on.
+    func setSpeedMarker(_ marker: SpeedMarker, to time: Double? = nil, dragging: Bool = false) {
+        guard let player, player.duration > 0 else { return }
+        let length = player.duration, gap = min(Model.shortestStretch, length)
+        let t = min(max(time ?? player.time, 0), length)
+        change { g in
+            var s = g.speed
+            let was = s.end - s.start
+            // As long as it was, or a quarter of the clip if there was none yet.
+            let usual = was >= gap ? was : min(max(length / 4, 1), length)
+            switch marker {
+            case .start:
+                s.start = max(min(t, (dragging ? s.end : length) - gap), 0)
+                if s.end < s.start + gap {
+                    s.end = min(length, s.start + usual)
+                }
+            case .end:
+                s.end = min(max(t, (dragging ? s.start : 0) + gap), length)
+                if s.start > s.end - gap {
+                    s.start = max(0, s.end - usual)
+                }
+            }
+            if !dragging {
+                s.enabled = true
+                if s.stops == 0 {
+                    s.stops = SpeedSettings().stops
+                }
+            }
+            g.speed = s
         }
     }
 
@@ -359,6 +640,8 @@ final class Model {
 
     /// Takes over what other threads have finished. On the window's thread.
     func collect() {
+        collectFrames()
+        advanceExport()
         for result in developed.takeAll() where result.generation == generation {
             isLoading = false
             let keepsView = heldInput != nil
@@ -392,6 +675,9 @@ final class Model {
                 g.input.profile = .standard
             }
         }
+        // A GoPro clip opens with the lens it was shot with straightened. The lens is
+        // not remembered per camera: a GoPro changes it from clip to clip.
+        g.lens = LensSettings(mode: item.recordedLens?.correction ?? .off)
         return g
     }
 
@@ -401,7 +687,16 @@ final class Model {
         guard let index = items.firstIndex(where: { !$0.thumbnailTried }) else { return false }
         items[index].thumbnailTried = true
         let item = items[index]
-        if item.isDevelopable, let small = try? PhotoLoader.developable(item.url)?.thumbnail(maxSize: 192) {
+        if item.isVideo {
+            // The first frame of the clip.
+            if let movie = try? Movie(url: item.url) {
+                items[index].duration = movie.info.duration
+                note(movie.info, at: index)
+                if let frame = try? movie.nextFrame() {
+                    items[index].thumbnail = loader.small(frame.small(maxSide: 192, info: movie.info))
+                }
+            }
+        } else if item.isDevelopable, let small = try? PhotoLoader.developable(item.url)?.thumbnail(maxSize: 192) {
             items[index].thumbnail = loader.small(small)
         } else if let small = loader.small(url: item.url, maxSide: 192) {
             items[index].thumbnail = small.texture
@@ -443,6 +738,13 @@ final class Model {
             syncLUTs()
         }
         touch()
+        if grade.speed != old.speed {
+            syncSpeed()
+        }
+        if grade.echo != old.echo {
+            echoRequest = []
+            syncEcho()
+        }
         if let id = selectedMaskID, !grade.masks.contains(where: { $0.id == id }) {
             selectedMaskID = nil
         }
@@ -779,13 +1081,121 @@ final class Model {
 
     // MARK: - Export
 
-    /// A name to offer for the exported picture.
+    /// A name to offer for the exported picture or movie.
     var exportName: String {
-        (selectedItem?.url.deletingPathExtension().lastPathComponent ?? "picture") + " graded." + photoFormat.fileExtension
+        (selectedItem?.url.deletingPathExtension().lastPathComponent ?? "picture") + " graded."
+            + (selectedIsVideo ? videoExport.effectiveContainer.fileExtension : photoFormat.fileExtension)
     }
 
     var canExport: Bool {
-        photo != nil && heldInput == nil && !isLoading
+        if selectedIsVideo {
+            return player != nil && videoSource != nil && exportJob == nil
+        }
+        return photo != nil && heldInput == nil && !isLoading
+    }
+
+    private var writable: [String: Bool] = [:]
+
+    /// Whether this PC can write the clip on show with a codec: 10-bit HEVC needs a
+    /// graphics card that encodes it.
+    func canWrite(_ codec: MovieWriter.Codec) -> Bool {
+        guard let info = player?.info else { return false }
+        let width = (info.displayWidth / 2) * 2, height = (info.displayHeight / 2) * 2
+        let key = "\(codec.rawValue) \(width) \(height)"
+        if let known = writable[key] { return known }
+        let can = MovieWriter.canWrite(codec, width: width, height: height)
+        writable[key] = can
+        return can
+    }
+
+    /// The codec the clip on show will be written with: the one chosen, or the next
+    /// that this PC can write.
+    var exportCodec: MovieWriter.Codec {
+        if canWrite(videoExport.codec) { return videoExport.codec }
+        return [MovieWriter.Codec.h264, .proRes422HQ, .hevc10].first { canWrite($0) } ?? videoExport.codec
+    }
+
+    /// Starts writing the clip on show, graded, as a new movie. It is written bit by
+    /// bit from `collect`, and `exportJob` is there for as long as that takes.
+    func exportVideo(to destination: URL) {
+        guard canExport, let item = selectedItem, let player else { return }
+        if destination.standardizedFileURL == item.url.standardizedFileURL {
+            problem = ("Choose another name", "The export cannot replace the original file.")
+            return
+        }
+        player.pause()
+        wasPlaying = false
+        if showOriginal {
+            showOriginal = false
+        }
+        var options = videoExport
+        options.codec = exportCodec
+        do {
+            let wake = wake
+            exportJob = try VideoExportJob(source: item.url, destination: destination, settings: grade, techLUT: techLUT(for: grade.input),
+                                           lookLUT: grade.look.lut.flatMap { cube(named: $0) }, options: options, device: device) { wake?() }
+            exportStart = Date()
+            wake?()
+        } catch {
+            problem = ("Export failed", "\(error)")
+        }
+    }
+
+    func cancelExport() {
+        exportJob?.cancel()
+        wake?()
+    }
+
+    /// What the last export of a clip came to, for the app's notes.
+    private(set) var exportNote: String?
+
+    /// Draws frames of the movie that is being written, for a tenth of a second.
+    private func advanceExport() {
+        guard let job = exportJob else { return }
+        let until = Date().addingTimeInterval(0.1)
+        var goesOn = true
+        repeat {
+            goesOn = job.step()
+        } while goesOn && Date() < until
+        if goesOn {
+            // And again, once the window has had its turn.
+            wake?()
+            return
+        }
+        exportJob = nil
+        let seconds = Date().timeIntervalSince(exportStart)
+        let name = job.destination.lastPathComponent
+        switch job.outcome {
+        case .finished:
+            exportNote = "export: \(name) \(job.width)x\(job.height) \(job.framesWritten) frames with \(job.encoder) in "
+                + String(format: "%.2f", seconds) + " s"
+            let destination = job.destination
+            showToast(Toast(text: "Exported \(name)", actionTitle: "Show", action: {
+                Window.reveal(destination)
+            }, until: Date()), for: 10)
+        case .failed(let text):
+            exportNote = "export failed: \(text)"
+            problem = ("Export failed", text)
+        case .cancelled, nil:
+            exportNote = "export cancelled"
+            showToast(Toast(text: "Export cancelled", actionTitle: nil, action: nil, until: Date()), for: 4)
+        }
+    }
+
+    /// Stops a movie that is being written and waits until its file is gone: for when
+    /// the app is closed.
+    func endExportNow() {
+        guard let job = exportJob else { return }
+        job.cancel()
+        let until = Date().addingTimeInterval(5)
+        while job.step(), Date() < until {}
+        exportJob = nil
+    }
+
+    /// The note of an export that has ended, once.
+    func takeExportNote() -> String? {
+        defer { exportNote = nil }
+        return exportNote
     }
 
     /// Writes the picture on show, graded, at its full size.
